@@ -18,9 +18,9 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | Phase | Scope | State |
 |---|---|---|
 | 1 | JEV integration: config, client, errors, schemas, verification scripts | Done. Verified against the real API: one model-list call and one decision call |
-| 2 | Next.js app, paste/upload/diff input, diff parser, review engine, findings UI | Done for direct review. Results screen not yet checked in a browser with live data |
+| 2 | Next.js app, paste/upload/diff input, diff parser, review engine, findings UI | Done for direct review. Results screen checked in a browser with one live JEV-only review (2026-11-29) |
 | 2b | Claude analysis layer (JEV-only / standard / thorough), cost controls, shared-token access control, duplicate-submission protection | Implemented and unit-tested with mocked providers. Not exercised against the live Anthropic API or in a browser with live data. See section 14 |
-| 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Code written (section 15), typecheck, build and mocked tests pass. Not run against a real Neon database or GitHub OAuth yet: no migration applied, no sign-in tried |
+| 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas, shared rate limiting and account deletion are still open |
 | 4 | GitHub App connection, repo and PR listing, read-only PR review | Not started |
 | 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Not started |
 | 6 | Production hardening, deployment docs | Partial: 67 tests (mocked), typecheck and production build pass |
@@ -446,7 +446,7 @@ Submitted code is sent to JEV, and in `standard`/`thorough` also to Anthropic. B
 
 ## 15. Phase 3: accounts, database and history
 
-Status: written and mocked-tested only. Nothing here has run against a real Neon database or a real GitHub OAuth app yet.
+Status: migrated to a Neon dev database and checked manually on 2026-11-29. Verified: GitHub sign-in creates the user, account and session rows; signed-out requests get 401 or a redirect to `/signin`; one real JEV-only review was saved, listed in history, reopened with its code and findings, resolve survived a reload and was stored in `FindingState`, and deleting the review removed it and its finding state. Not verified: a second user (ownership is covered by mocked tests only), standard and thorough modes (no Anthropic key), cancel and timeout, multi-file diffs against real JEV, dark mode.
 
 - **Stack:** Neon Postgres, Prisma 7 (`prisma/schema.prisma`, `prisma.config.ts`, Neon driver adapter in `src/lib/db/index.ts`; the generated client in `src/generated/` is Git-ignored and built by `postinstall`), Auth.js v5 beta (`next-auth@beta`) with GitHub sign-in and database sessions (`src/lib/auth/index.ts`).
 - **Next.js 16 notes (from the bundled docs):** the `middleware` convention is now `proxy`, and the docs advise checking auth close to the data. Every route and page therefore calls `currentUser()` itself; there is no proxy file.

@@ -2,9 +2,24 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "port": 3000
+    },
+    {
       "name": "dev-mock",
       "runtimeExecutable": "env",
-      "runtimeArgs": ["JEV_AI_API_KEY=", "ANTHROPIC_API_KEY=", "npm", "run", "dev"],
+      "runtimeArgs": [
+        "JEV_AI_API_KEY=",
+        "ANTHROPIC_API_KEY=",
+        "npm",
+        "run",
+        "dev"
+      ],
       "port": 3000
     }
   ]
