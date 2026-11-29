@@ -13,7 +13,14 @@ export class DailyLimitError extends Error {
   }
 }
 
+/** Daily Claude request allowance. Defaults to the per-process counter; the API passes a shared per-user one. */
+export interface ClaudeQuota {
+  remaining(): Promise<number>;
+  record(requests: number): Promise<void>;
+}
+
 export interface ReviewDeps {
+  quota?: ClaudeQuota;
   env?: Record<string, string | undefined>;
   jev?: DecisionProvider;
   claude?: ClaudeAnalyzer;
@@ -27,6 +34,11 @@ export async function performReview(input: ReviewInput, deps: ReviewDeps = {}): 
   const hasKey = !!env.JEV_AI_API_KEY?.trim();
   const jev = deps.jev ?? (hasKey ? jevProvider(new JevClient(loadJevConfig())) : mockProvider);
 
+  const quota: ClaudeQuota = deps.quota ?? {
+    remaining: async () => dailyClaude.remaining(Number(env.REVIEW_DAILY_CLAUDE_REQUEST_CAP ?? 200)),
+    record: async (n) => dailyClaude.record(n),
+  };
+
   let claude: ClaudeAnalyzer | null = null;
   let config: ClaudeConfig | null = null;
   if (analysis !== "jev_only") {
@@ -39,8 +51,7 @@ export async function performReview(input: ReviewInput, deps: ReviewDeps = {}): 
       throw new ClaudeConfigError("Standard mode validates JEV findings, but JEV is not configured (JEV_AI_API_KEY). Use JEV-only or thorough mode.");
     }
     config = deps.claudeConfig ?? loadClaudeConfig(env);
-    const cap = Number(env.REVIEW_DAILY_CLAUDE_REQUEST_CAP ?? 200);
-    const remaining = dailyClaude.remaining(cap);
+    const remaining = await quota.remaining();
     if (remaining <= 0) throw new DailyLimitError();
     config = { ...config, maxRequests: Math.min(config.maxRequests, remaining) };
     claude = deps.claude ?? createClaudeAnalyzer(config);
@@ -55,7 +66,7 @@ export async function performReview(input: ReviewInput, deps: ReviewDeps = {}): 
     return runHybridReview({ sources: [sourceFromCode(input.filename, input.code)], focus, analysis, jev, claude, limits });
   };
   const result = await run();
-  if (result.claude.usage) dailyClaude.record(result.claude.usage.requests_attempted);
+  if (result.claude.usage) await quota.record(result.claude.usage.requests_attempted);
   return result;
 }
 

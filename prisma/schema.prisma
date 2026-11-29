@@ -20,6 +20,7 @@ model User {
   accounts Account[]
   sessions Session[]
   reviews  Review[]
+  usage    UsageEvent[]
 }
 
 model Account {
@@ -101,4 +102,21 @@ model FindingState {
   review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
 
   @@id([reviewId, findingId])
+}
+
+// --- Rate limits and quotas (shared across instances; counted from rows) ---
+
+model UsageEvent {
+  id        String   @id @default(cuid())
+  userId    String
+  // request: any /api/reviews call (rate limit) | thorough | review: a real run started
+  // claude_request: Anthropic requests actually attempted
+  kind      String
+  amount    Int      @default(1)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind, createdAt])
+  @@index([kind, createdAt])
 }

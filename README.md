@@ -20,10 +20,10 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | 1 | JEV integration: config, client, errors, schemas, verification scripts | Done. Verified against the real API: one model-list call and one decision call |
 | 2 | Next.js app, paste/upload/diff input, diff parser, review engine, findings UI | Done for direct review. Results screen checked in a browser with one live JEV-only review (2026-11-29) |
 | 2b | Claude analysis layer (JEV-only / standard / thorough), cost controls, shared-token access control, duplicate-submission protection | Implemented and unit-tested with mocked providers. Not exercised against the live Anthropic API or in a browser with live data. See section 14 |
-| 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas, shared rate limiting and account deletion are still open |
+| 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Account deletion and durable dedupe are still open |
 | 4 | GitHub App connection, repo and PR listing, read-only PR review | Not started |
 | 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Not started |
-| 6 | Production hardening, deployment docs | Partial: 67 tests (mocked), typecheck and production build pass |
+| 6 | Production hardening, deployment docs | Partial: 75 tests (mocked), typecheck and production build pass |
 
 Not implemented anywhere yet: per-user authentication (only a shared access token exists, section 14), database/Prisma, history and dashboard pages, GitHub integration, webhooks, job queue, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting.
 
@@ -347,7 +347,7 @@ Not yet tested: the results screen with live data in a browser, the file upload 
 - The `jev-latest` token limit is undocumented. A very large `state` may be rejected with 422.
 - No per-user authentication (shared token only), no persistence, no history, no dashboard. Resolve/ignore resets on refresh.
 - No GitHub integration, webhooks or PR comments.
-- The rate limiter, daily Claude cap and dedupe cache are per instance; the caller IP comes from a client-suppliable header unless your proxy overwrites it.
+- Rate limits and daily quotas are now shared through the database and keyed by user id (section 16). The duplicate-submission cache is still in memory and per instance.
 - Monaco loads its code from a CDN (jsdelivr) by default, so the editor needs internet access.
 - shadcn/ui and ESLint were not added.
 - Duplicate-submission protection is in-memory and per instance: identical submissions are replayed for a short window, but a different instance or a restart will bill again.
@@ -465,6 +465,25 @@ Status: migrated to a Neon dev database and checked manually on 2026-11-29. Veri
 
 ### Still open in phase 3
 
-- Per-user quotas and a shared (not in-memory) rate limiter and dedupe store.
+- A shared, durable dedupe store (rate limits and quotas are done, see section 16).
 - Account deletion, data export and a retention policy.
 - Real-environment verification of everything above.
+
+---
+
+## 16. Rate limits and quotas
+
+Counters live in the `UsageEvent` table (`user`, `kind`, `amount`, `createdAt`), so every server instance sees the same numbers. Code: `src/lib/security/usage.ts`, wired into `src/app/api/reviews/route.ts`. Limits are per signed-in user id, not per IP, so the spoofable `x-forwarded-for` header no longer matters.
+
+| Limit | Default | Setting | Over the limit |
+|---|---|---|---|
+| Requests to `/api/reviews` | 10 per minute per user | fixed in code | 429 |
+| Thorough reviews | 3 per minute per user | fixed in code | 429 |
+| Real review runs | 100 per user per UTC day | `REVIEW_DAILY_USER_REVIEW_CAP` | 429, resets 00:00 UTC |
+| Claude requests | 50 per user per UTC day | `REVIEW_DAILY_USER_CLAUDE_CAP` | The review gets the smaller remaining allowance; at zero the Claude modes return the existing daily-limit message and JEV-only still works |
+| Claude requests, whole server | 200 per UTC day | `REVIEW_DAILY_CLAUDE_REQUEST_CAP` | Same, now shared across instances |
+
+- **Rate limit:** the hit is recorded first and then counted over the last 60 seconds, so simultaneous requests count each other.
+- **Quota accounting:** a real run is counted when it starts (a failed run may still have been billed). A replayed duplicate (marked `cached`) costs nothing and is not counted. Claude requests are counted by the number actually attempted.
+- **Known gaps:** checks are check-then-record, so concurrent requests can overshoot a daily cap by the number in flight. Rate-limit hits are recorded even for invalid requests (deliberate: it limits abuse of the endpoint). Old rows are trimmed at random on about 2% of rate-limit calls, so the table is not pruned on a schedule. The in-memory dedupe cache is still per instance, and `src/lib/security/limits.ts` remains only as the fallback used by scripts and tests.
+- **Verified live (2026-11-29):** 12 invalid requests in a row returned 10 x 422 then 2 x 429, and the 12 rows were in Neon. The daily quotas are covered by mocked tests only; no real quota has been exhausted.

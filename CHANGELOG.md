@@ -2,6 +2,12 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-29 (evening)
+- Per-user quotas and shared rate limits stored in Neon (`UsageEvent`, migration `usage_events`): 10 requests/min, 3 thorough/min, daily review and Claude caps per user, plus a server-wide Claude cap. Replaced the in-memory counters in the API route; the old module stays as a fallback for scripts and tests.
+- 8 new tests (75 total, mocked). Live check: 12 invalid requests gave 10 x 422 then 2 x 429.
+- Gotcha: a running dev server caches the Prisma client, so restart it after `prisma generate`.
+- Not verified: exhausting a real daily quota, behaviour with more than one instance.
+
 ## 2026-11-14
 - Phase 3 scaffold: Prisma 7 schema (Auth.js tables, `Review`, `FindingState`), Neon adapter, Auth.js v5 with GitHub sign-in and database sessions.
 - `/api/reviews` now requires sign-in and saves each review; added history API, `/signin`, `/history`, `/history/[id]` with delete, and saved resolve/ignore.
