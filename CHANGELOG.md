@@ -2,6 +2,11 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-29 (night)
+- Durable duplicate-submission protection in Neon (migration `durable_dedupe`: `Review.inputHash`, `ReviewLock`): stored-review replay, cross-instance one-at-a-time lock, 60 s block after an uncertain failure. `/api/reviews` now returns 409 for blocked duplicates.
+- Account deletion: `/account` page with typed confirmation, cascading delete of all user data, cookie cleared.
+- 9 new tests (84 total, mocked). Live checks: replay (`cached: true`, same review id), race (200 + 409, no leftover locks), cascade delete on a throwaway user. Removed my test reviews afterwards. Did not submit the delete form on the real account.
+
 ## 2026-11-29 (evening)
 - Per-user quotas and shared rate limits stored in Neon (`UsageEvent`, migration `usage_events`): 10 requests/min, 3 thorough/min, daily review and Claude caps per user, plus a server-wide Claude cap. Replaced the in-memory counters in the API route; the old module stays as a fallback for scripts and tests.
 - 8 new tests (75 total, mocked). Live check: 12 invalid requests gave 10 x 422 then 2 x 429.

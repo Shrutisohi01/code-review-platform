@@ -20,10 +20,10 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | 1 | JEV integration: config, client, errors, schemas, verification scripts | Done. Verified against the real API: one model-list call and one decision call |
 | 2 | Next.js app, paste/upload/diff input, diff parser, review engine, findings UI | Done for direct review. Results screen checked in a browser with one live JEV-only review (2026-11-29) |
 | 2b | Claude analysis layer (JEV-only / standard / thorough), cost controls, shared-token access control, duplicate-submission protection | Implemented and unit-tested with mocked providers. Not exercised against the live Anthropic API or in a browser with live data. See section 14 |
-| 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Account deletion and durable dedupe are still open |
+| 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Durable dedupe and account deletion are done (section 17). Remaining: data export, a retention policy, second-user check against a real account |
 | 4 | GitHub App connection, repo and PR listing, read-only PR review | Not started |
 | 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Not started |
-| 6 | Production hardening, deployment docs | Partial: 75 tests (mocked), typecheck and production build pass |
+| 6 | Production hardening, deployment docs | Partial: 84 tests (mocked), typecheck and production build pass |
 
 Not implemented anywhere yet: per-user authentication (only a shared access token exists, section 14), database/Prisma, history and dashboard pages, GitHub integration, webhooks, job queue, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting.
 
@@ -288,7 +288,7 @@ If `JEV_AI_API_KEY` is empty, the engine uses a deterministic placeholder. It ma
 - **Disclosure:** source code submitted for review is sent to the JEV API (jev-ai.pro) for analysis. The page header says so, and when Claude analysis is used the code is also sent to Anthropic (section 14). Check JEV's own terms for how it handles data; this project does not know its retention policy.
 - Request size, file type, rate and question-count limits are enforced.
 - No repository writes, commits, merges or comments are made anywhere.
-- Retention and deletion: nothing persists, so there is nothing to delete. When history is added, deletion of a user's own reviews will be part of that phase.
+- Retention and deletion: since phase 3 a user can delete any review and delete their whole account (section 17). There is no automatic retention limit yet.
 
 ---
 
@@ -347,10 +347,10 @@ Not yet tested: the results screen with live data in a browser, the file upload 
 - The `jev-latest` token limit is undocumented. A very large `state` may be rejected with 422.
 - No per-user authentication (shared token only), no persistence, no history, no dashboard. Resolve/ignore resets on refresh.
 - No GitHub integration, webhooks or PR comments.
-- Rate limits and daily quotas are now shared through the database and keyed by user id (section 16). The duplicate-submission cache is still in memory and per instance.
+- Rate limits, daily quotas and duplicate-submission protection are shared through the database and keyed by user id (sections 16 and 17).
 - Monaco loads its code from a CDN (jsdelivr) by default, so the editor needs internet access.
 - shadcn/ui and ESLint were not added.
-- Duplicate-submission protection is in-memory and per instance: identical submissions are replayed for a short window, but a different instance or a restart will bill again.
+- Duplicate-submission protection is now stored in the database (section 17). A replay needs the stored review, so a deleted review or one that failed to save is run (and billed) again.
 - The `testing` and `informational` categories exist in the schema but are not produced.
 
 ---
@@ -465,7 +465,7 @@ Status: migrated to a Neon dev database and checked manually on 2026-11-29. Veri
 
 ### Still open in phase 3
 
-- A shared, durable dedupe store (rate limits and quotas are done, see section 16).
+- Data export and an automatic retention limit (dedupe, quotas and deletion are done, see sections 16 and 17).
 - Account deletion, data export and a retention policy.
 - Real-environment verification of everything above.
 
@@ -487,3 +487,24 @@ Counters live in the `UsageEvent` table (`user`, `kind`, `amount`, `createdAt`),
 - **Quota accounting:** a real run is counted when it starts (a failed run may still have been billed). A replayed duplicate (marked `cached`) costs nothing and is not counted. Claude requests are counted by the number actually attempted.
 - **Known gaps:** checks are check-then-record, so concurrent requests can overshoot a daily cap by the number in flight. Rate-limit hits are recorded even for invalid requests (deliberate: it limits abuse of the endpoint). Old rows are trimmed at random on about 2% of rate-limit calls, so the table is not pruned on a schedule. The in-memory dedupe cache is still per instance, and `src/lib/security/limits.ts` remains only as the fallback used by scripts and tests.
 - **Verified live (2026-11-29):** 12 invalid requests in a row returned 10 x 422 then 2 x 429, and the 12 rows were in Neon. The daily quotas are covered by mocked tests only; no real quota has been exhausted.
+
+---
+
+## 17. Durable dedupe and account deletion
+
+### Duplicate-submission protection (`src/lib/reviews/dedupe.ts`)
+
+Replaces the in-memory cache in the API route (the old `src/lib/review/dedupe.ts` still exists for its tests and is no longer used by the route). The key is a hash of the user and the full submission including focus and analysis mode, stored on `Review.inputHash`.
+
+- **Replay:** an identical submission by the same user within `REVIEW_DEDUPE_TTL_SEC` (default 600) returns the stored review with `cached: true` and the same `review_id`. No provider is called, no quota is used.
+- **One at a time:** a `ReviewLock` row is claimed before the run; a concurrent identical submission gets 409 ("already running"). A second check after taking the lock covers another instance finishing in between.
+- **Uncertain outcome:** after a timeout or dropped connection the lock switches to `uncertain` for 60 seconds and identical resubmissions get 409, because the first call may still have been billed.
+- **Expiry:** a running lock lasts 150 seconds, so a crashed instance cannot block a submission forever. An expired lock is taken over with a conditional update.
+- **Verified live (2026-11-29):** an identical second request returned `cached: true` with the same review id; two simultaneous identical new requests gave one 200 and one 409; four requests produced two billed runs and two stored reviews, and no locks were left over.
+
+### Account deletion (`/account`)
+
+- The page lists what is stored and has a "Delete account" form that requires typing `DELETE`. The server action re-checks the session, checks the confirmation word again, deletes the user and clears the session cookie.
+- Cascades remove the user's sign-in accounts, sessions, reviews with their stored code, finding states, usage counters and locks (`deleteAccount` in `src/lib/reviews/store.ts`).
+- **Verified live:** a throwaway user with one row in each of the seven related tables was deleted through `deleteAccount` against Neon and all seven were gone, with the real user untouched. The page renders in the browser. The form itself was not submitted, because that would delete the signed-in account.
+- **Not covered:** it does not revoke the app in the user's GitHub settings (the page says how), and nothing is deleted at JEV or Anthropic. Users who delete lose their quota history, so deleting and re-registering resets the daily caps; per-user caps assume one real account per person.

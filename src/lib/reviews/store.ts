@@ -9,11 +9,12 @@ import { reviewResult, type ReviewResult } from "@/lib/review/types";
 
 const sourceOf = (input: ReviewInput) => (input.mode === "diff" ? input.diff : input.code);
 
-export async function saveReview(userId: string, input: ReviewInput, result: ReviewResult): Promise<string> {
+export async function saveReview(userId: string, input: ReviewInput, result: ReviewResult, inputHash?: string): Promise<string> {
   const source = sourceOf(input);
   const row = await db().review.create({
     data: {
       userId,
+      inputHash,
       mode: input.mode,
       analysis: input.analysis,
       focus: input.focus,
@@ -83,4 +84,13 @@ export async function setFindingStatus(userId: string, reviewId: string, finding
     });
   }
   return true;
+}
+
+/**
+ * Permanently deletes the user and, through database cascades, their sign-in accounts, sessions,
+ * reviews (with stored code), finding states, usage counters and locks.
+ */
+export async function deleteAccount(userId: string): Promise<boolean> {
+  const { count } = await db().user.deleteMany({ where: { id: userId } });
+  return count > 0;
 }

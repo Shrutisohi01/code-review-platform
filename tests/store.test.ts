@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const review = { findFirst: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn(), create: vi.fn() };
 const findingState = { upsert: vi.fn(), deleteMany: vi.fn() };
-vi.mock("@/lib/db", () => ({ db: () => ({ review, findingState }) }));
+const user = { deleteMany: vi.fn() };
+vi.mock("@/lib/db", () => ({ db: () => ({ review, findingState, user }) }));
 
-const { deleteReview, getReview, listReviews, saveReview, setFindingStatus } = await import("@/lib/reviews/store");
+const { deleteAccount, deleteReview, getReview, listReviews, saveReview, setFindingStatus } = await import("@/lib/reviews/store");
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -45,5 +46,15 @@ describe("review store ownership", () => {
     const id = await saveReview("u1", { mode: "paste", filename: "a.ts", code: "x=1", focus: "general", analysis: "jev_only" }, result);
     expect(id).toBe("new");
     expect(review.create.mock.calls[0]![0].data).toMatchObject({ userId: "u1", filename: "a.ts", source: "x=1", inputBytes: 3 });
+  });
+});
+
+describe("account deletion", () => {
+  it("deletes only the caller's own user row", async () => {
+    user.deleteMany.mockResolvedValue({ count: 1 });
+    expect(await deleteAccount("u1")).toBe(true);
+    expect(user.deleteMany).toHaveBeenCalledWith({ where: { id: "u1" } });
+    user.deleteMany.mockResolvedValue({ count: 0 });
+    expect(await deleteAccount("gone")).toBe(false);
   });
 });

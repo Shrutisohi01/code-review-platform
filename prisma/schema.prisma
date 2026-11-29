@@ -21,6 +21,7 @@ model User {
   sessions Session[]
   reviews  Review[]
   usage    UsageEvent[]
+  locks    ReviewLock[]
 }
 
 model Account {
@@ -80,12 +81,15 @@ model Review {
   assessment String?
   findingCount Int    @default(0)
   result     Json
+  // sha256 of (user, input, options): lets an identical resubmission replay this stored result.
+  inputHash  String?
   createdAt  DateTime @default(now())
 
   user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   findings FindingState[]
 
   @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, inputHash, createdAt(sort: Desc)])
 }
 
 enum FindingStatus {
@@ -119,4 +123,17 @@ model UsageEvent {
 
   @@index([userId, kind, createdAt])
   @@index([kind, createdAt])
+}
+
+// Cross-instance guard against billing the same submission twice at once (running) or right after
+// an outcome-unknown failure (uncertain). Rows expire, so a crashed instance cannot block forever.
+model ReviewLock {
+  userId    String
+  hash      String
+  state     String // running | uncertain
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, hash])
 }
