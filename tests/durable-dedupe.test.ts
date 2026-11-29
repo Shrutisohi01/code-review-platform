@@ -32,7 +32,7 @@ const fakeDb = {
 };
 vi.mock("@/lib/db", () => ({ db: () => fakeDb }));
 
-const { runDeduped, SubmissionBlockedError } = await import("@/lib/reviews/dedupe");
+const { runDeduped, SubmissionBlockedError, submissionKey } = await import("@/lib/reviews/dedupe");
 const { reviewResult } = await import("@/lib/review/types");
 
 const result = reviewResult.parse({
@@ -117,5 +117,11 @@ describe("durable dedupe", () => {
     expect(run).not.toHaveBeenCalled();
     expect(out).toMatchObject({ cached: true, review_id: "r9" });
     expect(locks).toEqual([]);
+  });
+
+  it("keys differ by user and payload and are stable for identical submissions", () => {
+    expect(submissionKey("a", { x: 1 })).not.toBe(submissionKey("b", { x: 1 }));
+    expect(submissionKey("a", { x: 1 })).not.toBe(submissionKey("a", { x: 2 }));
+    expect(submissionKey("a", { x: 1 })).toBe(submissionKey("a", { x: 1 }));
   });
 });

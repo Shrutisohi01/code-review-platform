@@ -1,7 +1,6 @@
 import { ClaudeAnalyzer, ClaudeConfig, ClaudeConfigError, ClaudeError, claudeAvailability, createClaudeAnalyzer, loadClaudeConfig, unavailableMessage } from "@/lib/claude";
 import { JevClient, JevError, loadJevConfig } from "@/lib/jev";
 import { ReviewInput } from "@/lib/validation/review-input";
-import { dailyClaude } from "@/lib/security/limits";
 import { DecisionProvider, jevProvider, mockProvider } from "./engine";
 import { runHybridReview } from "./hybrid";
 import { sourceFromCode, sourcesFromDiff } from "./sources";
@@ -13,7 +12,7 @@ export class DailyLimitError extends Error {
   }
 }
 
-/** Daily Claude request allowance. Defaults to the per-process counter; the API passes a shared per-user one. */
+/** Daily Claude request allowance, shared across instances (see security/usage.ts). */
 export interface ClaudeQuota {
   remaining(): Promise<number>;
   record(requests: number): Promise<void>;
@@ -34,10 +33,9 @@ export async function performReview(input: ReviewInput, deps: ReviewDeps = {}): 
   const hasKey = !!env.JEV_AI_API_KEY?.trim();
   const jev = deps.jev ?? (hasKey ? jevProvider(new JevClient(loadJevConfig())) : mockProvider);
 
-  const quota: ClaudeQuota = deps.quota ?? {
-    remaining: async () => dailyClaude.remaining(Number(env.REVIEW_DAILY_CLAUDE_REQUEST_CAP ?? 200)),
-    record: async (n) => dailyClaude.record(n),
-  };
+  // Callers that spend money (the API routes) pass a shared per-user quota. Without one only the
+  // per-review caps (requests, budget) apply.
+  const quota: ClaudeQuota = deps.quota ?? { remaining: async () => Infinity, record: async () => {} };
 
   let claude: ClaudeAnalyzer | null = null;
   let config: ClaudeConfig | null = null;

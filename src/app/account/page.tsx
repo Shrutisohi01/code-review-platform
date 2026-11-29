@@ -32,9 +32,14 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
       <section className="panel space-y-2 p-4 text-sm" aria-label="Your data">
         <h2 className="font-medium">What is stored about you</h2>
         <p className="muted">
-          Your GitHub name, email and avatar, your sign-in session, every review you ran (including the code you submitted), your resolved/ignored marks, and usage counters used for rate limits.
+          Your GitHub name, email and avatar, your sign-in session, every review you ran (including the code you submitted), your resolved/ignored marks, and usage counters used for rate limits, and any GitHub installations you linked.
           Code you submitted was also sent to JEV and, in Standard or Thorough mode, to Anthropic; deleting your account here does not delete anything those providers may hold.
         </p>
+      </section>
+      <section className="panel mt-4 space-y-2 p-4 text-sm" aria-label="Download your data">
+        <h2 className="font-medium">Download your data</h2>
+        <p className="muted">A JSON file with your profile, GitHub connections and every review, including the code you submitted. It contains no sign-in tokens.</p>
+        <a href="/api/account/export" download className="panel inline-block px-3 py-1.5">Download JSON</a>
       </section>
       <section className="panel mt-4 space-y-3 p-4 text-sm" aria-label="Delete account">
         <h2 className="font-medium text-red-500">Delete account</h2>

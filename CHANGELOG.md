@@ -2,6 +2,12 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-30: cleanup of phase 3/4 leftovers
+- Deleted the unused phase 2b modules (shared access token, in-memory limiter and dedupe) and their tests; `performReview` now takes the quota from the caller.
+- Data export (`/api/account/export`, button on `/account`), optional retention purge (`REVIEW_RETENTION_DAYS`, off by default, opportunistic), `npm run check:isolation` (12 checks against the real database with two throwaway users, all passed).
+- 116 tests (net +3 after removing 7 obsolete ones). Live check of the export after restarting the dev server (it had held a stale copy of the store module).
+- Still open: deployment test, ESLint, Monaco from CDN, audit findings in the Prisma CLI chain, review-quality evaluation.
+
 ## 2026-11-30: phase 4 routes and pages
 - Checked the GitHub App credentials against the real API (`GET /app`): read-only permissions, no webhook events.
 - Linking now trusts only what GitHub lists for the user's own token (ignores the redirect's `installation_id`), personal accounts only; state cookie binds the round trip.

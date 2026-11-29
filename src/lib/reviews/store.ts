@@ -108,3 +108,40 @@ export async function deleteAccount(userId: string): Promise<boolean> {
   const { count } = await db().user.deleteMany({ where: { id: userId } });
   return count > 0;
 }
+
+/** Everything stored about the user, for download. Excludes secrets: no tokens, no session ids. */
+export async function exportAccount(userId: string) {
+  const [user, installs, reviews] = await Promise.all([
+    db().user.findUnique({ where: { id: userId }, select: { name: true, email: true, image: true, createdAt: true } }),
+    db().githubInstallation.findMany({ where: { userId }, select: { accountLogin: true, accountType: true, createdAt: true } }),
+    db().review.findMany({ where: { userId }, orderBy: { createdAt: "asc" }, include: { findings: true } }),
+  ]);
+  if (!user) return null;
+  return {
+    exportedAt: new Date().toISOString(),
+    user,
+    githubConnections: installs,
+    reviews: reviews.map((r) => ({
+      id: r.id,
+      createdAt: r.createdAt,
+      mode: r.mode,
+      analysis: r.analysis,
+      focus: r.focus,
+      filename: r.filename,
+      github: r.githubRepo ? { repo: r.githubRepo, pullRequest: r.githubPr, headSha: r.headSha, baseSha: r.baseSha } : null,
+      submittedCode: r.source,
+      result: r.result,
+      findingStates: Object.fromEntries(r.findings.map((f) => [f.findingId, f.status])),
+    })),
+  };
+}
+
+/**
+ * Deletes reviews older than `days` for all users (retention limit). Disabled when days <= 0.
+ * Runs opportunistically after saves, so it is best effort and not a guarantee of timely deletion.
+ */
+export async function purgeExpiredReviews(days: number, now = new Date()): Promise<number> {
+  if (!(days > 0)) return 0;
+  const { count } = await db().review.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - days * 86_400_000) } } });
+  return count;
+}

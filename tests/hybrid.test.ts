@@ -1,13 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ClaudeAnalyzer, ClaudeError, ClaudeFinding, loadClaudeConfig } from "@/lib/claude";
 import { DecisionProvider } from "@/lib/review/engine";
 import { runHybridReview } from "@/lib/review/hybrid";
 import { sourceFromCode, sourcesFromDiff } from "@/lib/review/sources";
-import { Deduper } from "@/lib/review/dedupe";
 import { performReview, safeError } from "@/lib/review/service";
 import { reviewInput } from "@/lib/validation/review-input";
-import { authorize } from "@/lib/security/access";
-import { dailyClaude, rateLimited, resetRateLimits } from "@/lib/security/limits";
 
 const config = loadClaudeConfig({ ANTHROPIC_API_KEY: "k", ANTHROPIC_MODEL: "claude-sonnet-5-5" });
 const limits = { ...config, concurrency: 1 };
@@ -215,62 +212,17 @@ describe("JEV-only and service behaviour", () => {
     expect(safeError(err)).toEqual({ status: 503, message: expect.stringContaining("disabled") });
   });
   it("defaults to standard", () => expect(input({}).analysis).toBe("standard"));
-  it("enforces the daily Claude cap", async () => {
-    dailyClaude.reset();
-    dailyClaude.record(5);
-    const env = { ANTHROPIC_API_KEY: "k", ANTHROPIC_MODEL: "claude-sonnet-5-5", REVIEW_DAILY_CLAUDE_REQUEST_CAP: "5" };
-    const err = await performReview(input({ analysis: "thorough" }), { env, jev: jevFlags([]), claude: fakeClaude(() => []) }).catch((e) => e);
+  it("enforces the daily Claude allowance it is given", async () => {
+    const env = { ANTHROPIC_API_KEY: "k", ANTHROPIC_MODEL: "claude-sonnet-5-5" };
+    const quota = { remaining: async () => 0, record: vi.fn(async () => {}) };
+    const err = await performReview(input({ analysis: "thorough" }), { env, jev: jevFlags([]), claude: fakeClaude(() => []), quota }).catch((e) => e);
     expect(safeError(err).status).toBe(429);
-    dailyClaude.reset();
+    expect(quota.record).not.toHaveBeenCalled();
   });
-});
-
-describe("duplicate submissions", () => {
-  it("shares one in-flight run and replays finished results", async () => {
-    const d = new Deduper(1000);
-    let calls = 0;
-    const fn = async () => { calls++; await new Promise((r) => setTimeout(r, 10)); return (await run({})); };
-    const [a, b] = await Promise.all([d.run("k", fn), d.run("k", fn)]);
-    const c = await d.run("k", fn);
-    expect(calls).toBe(1);
-    expect([a.cached, b.cached].filter(Boolean)).toHaveLength(1);
-    expect(c.cached).toBe(true);
-  });
-  it("blocks immediate resubmission after an uncertain outcome, but not after a definite failure", async () => {
-    const d = new Deduper(1000, 1000);
-    let n = 0;
-    const uncertain = () => { n++; throw new ClaudeError("outcome_unknown", "x"); };
-    await expect(d.run("u", async () => uncertain())).rejects.toThrow();
-    await expect(d.run("u", async () => uncertain())).rejects.toThrow();
-    expect(n).toBe(1);
-    let m = 0;
-    const definite = async () => { m++; throw new Error("bad"); };
-    await expect(d.run("v", definite)).rejects.toThrow();
-    await expect(d.run("v", definite)).rejects.toThrow();
-    expect(m).toBe(2);
-  });
-  it("keys differ by principal and payload", () => {
-    expect(Deduper.key("a", { x: 1 })).not.toBe(Deduper.key("b", { x: 1 }));
-    expect(Deduper.key("a", { x: 1 })).toBe(Deduper.key("a", { x: 1 }));
-  });
-});
-
-describe("access control and rate limits", () => {
-  const req = (h: Record<string, string> = {}) => new Request("http://x/api/reviews", { method: "POST", headers: h });
-  it("requires the token when configured", () => {
-    const env = { REVIEW_ACCESS_TOKEN: "s3cret" };
-    expect(authorize(req(), env)).toMatchObject({ ok: false, status: 401 });
-    expect(authorize(req({ authorization: "Bearer wrong" }), env)).toMatchObject({ ok: false, status: 401 });
-    expect(authorize(req({ authorization: "Bearer s3cret" }), env)).toMatchObject({ ok: true });
-  });
-  it("blocks production use without a token unless explicitly allowed", () => {
-    expect(authorize(req(), { NODE_ENV: "production" })).toMatchObject({ ok: false, status: 503 });
-    expect(authorize(req(), { NODE_ENV: "production", ALLOW_UNAUTHENTICATED: "true" })).toMatchObject({ ok: true });
-    expect(authorize(req(), { NODE_ENV: "development" })).toMatchObject({ ok: true });
-  });
-  it("rate limits per key", () => {
-    resetRateLimits();
-    const hits = Array.from({ length: 4 }, () => rateLimited("p", 3));
-    expect(hits).toEqual([false, false, false, true]);
+  it("records the Claude requests it actually attempted against the allowance", async () => {
+    const env = { ANTHROPIC_API_KEY: "k", ANTHROPIC_MODEL: "claude-sonnet-5-5" };
+    const quota = { remaining: async () => 10, record: vi.fn(async () => {}) };
+    const r = await performReview(input({ analysis: "thorough" }), { env, jev: jevFlags([]), claude: fakeClaude(() => []), quota });
+    expect(quota.record).toHaveBeenCalledWith(r.claude.usage!.requests_attempted);
   });
 });

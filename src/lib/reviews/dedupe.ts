@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
 import { reviewResult, type ReviewResult } from "@/lib/review/types";
 
@@ -10,6 +11,11 @@ import { reviewResult, type ReviewResult } from "@/lib/review/types";
  * Locks expire, so a crashed instance cannot block a submission forever. Replays need the stored review,
  * so a review the user deleted, or one that failed to save, is simply run again.
  */
+
+/** Identity of a submission: the same user sending the same payload always gets the same key. */
+export function submissionKey(principal: string, payload: unknown): string {
+  return createHash("sha256").update(principal).update("\0").update(JSON.stringify(payload)).digest("hex");
+}
 
 export class SubmissionBlockedError extends Error {
   constructor(public readonly reason: "running" | "uncertain") {

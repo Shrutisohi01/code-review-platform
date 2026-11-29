@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const review = { findFirst: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn(), create: vi.fn() };
+const githubInstallation = { findMany: vi.fn() };
 const findingState = { upsert: vi.fn(), deleteMany: vi.fn() };
-const user = { deleteMany: vi.fn() };
-vi.mock("@/lib/db", () => ({ db: () => ({ review, findingState, user }) }));
+const user = { deleteMany: vi.fn(), findUnique: vi.fn() };
+vi.mock("@/lib/db", () => ({ db: () => ({ review, findingState, user, githubInstallation }) }));
 
-const { deleteAccount, deleteReview, getReview, listReviews, saveReview, setFindingStatus } = await import("@/lib/reviews/store");
+const { deleteAccount, deleteReview, exportAccount, purgeExpiredReviews, getReview, listReviews, saveReview, setFindingStatus } = await import("@/lib/reviews/store");
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -56,5 +57,52 @@ describe("account deletion", () => {
     expect(user.deleteMany).toHaveBeenCalledWith({ where: { id: "u1" } });
     user.deleteMany.mockResolvedValue({ count: 0 });
     expect(await deleteAccount("gone")).toBe(false);
+  });
+});
+
+describe("data export", () => {
+  it("reads only the caller's rows and includes code, results and finding states", async () => {
+    user.findUnique.mockResolvedValue({ name: "Me", email: "me@x", image: null, createdAt: new Date(0) });
+    githubInstallation.findMany.mockResolvedValue([{ accountLogin: "me", accountType: "User", createdAt: new Date(0) }]);
+    review.findMany.mockResolvedValue([
+      { id: "r1", createdAt: new Date(0), mode: "diff", analysis: "jev_only", focus: "general", filename: null, githubRepo: "me/app", githubPr: 3, headSha: "h", baseSha: "b", source: "CODE", result: { ok: 1 }, findings: [{ findingId: "f1", status: "RESOLVED" }] },
+    ]);
+    const out = await exportAccount("u1");
+    expect(user.findUnique.mock.calls[0]![0].where).toEqual({ id: "u1" });
+    expect(githubInstallation.findMany.mock.calls[0]![0].where).toEqual({ userId: "u1" });
+    expect(review.findMany.mock.calls[0]![0].where).toEqual({ userId: "u1" });
+    expect(out!.reviews[0]).toMatchObject({ submittedCode: "CODE", github: { repo: "me/app", pullRequest: 3, headSha: "h" }, findingStates: { f1: "RESOLVED" } });
+  });
+
+  it("never selects token or session fields", async () => {
+    user.findUnique.mockResolvedValue({ name: "Me", email: null, image: null, createdAt: new Date(0) });
+    githubInstallation.findMany.mockResolvedValue([]);
+    review.findMany.mockResolvedValue([]);
+    await exportAccount("u1");
+    expect(Object.keys(user.findUnique.mock.calls.at(-1)![0].select).sort()).toEqual(["createdAt", "email", "image", "name"]);
+    expect(JSON.stringify(githubInstallation.findMany.mock.calls.at(-1)![0].select)).not.toMatch(/token|secret/i);
+  });
+
+  it("returns null for an account that no longer exists", async () => {
+    user.findUnique.mockResolvedValue(null);
+    githubInstallation.findMany.mockResolvedValue([]);
+    review.findMany.mockResolvedValue([]);
+    expect(await exportAccount("gone")).toBeNull();
+  });
+});
+
+describe("retention purge", () => {
+  it("does nothing when disabled", async () => {
+    expect(await purgeExpiredReviews(0)).toBe(0);
+    expect(await purgeExpiredReviews(-5)).toBe(0);
+    expect(await purgeExpiredReviews(Number.NaN)).toBe(0);
+    expect(review.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("deletes only reviews older than the cutoff", async () => {
+    review.deleteMany.mockResolvedValue({ count: 4 });
+    const now = new Date("2026-12-01T00:00:00Z");
+    expect(await purgeExpiredReviews(30, now)).toBe(4);
+    expect(review.deleteMany.mock.calls[0]![0].where.createdAt.lt).toEqual(new Date("2026-11-01T00:00:00Z"));
   });
 });

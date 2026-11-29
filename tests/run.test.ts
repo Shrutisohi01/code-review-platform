@@ -2,13 +2,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const performReview = vi.fn();
 const saveReview = vi.fn();
+const purgeExpiredReviews = vi.fn(async () => 0);
 const runDeduped = vi.fn();
 const recordUsage = vi.fn();
 const assertReviewQuota = vi.fn();
 
 vi.mock("@/lib/review/service", () => ({ performReview, safeError: () => ({ status: 500, message: "Review failed." }) }));
-vi.mock("@/lib/reviews/store", () => ({ saveReview }));
-vi.mock("@/lib/reviews/dedupe", () => ({ runDeduped, SubmissionBlockedError: class extends Error {} }));
+vi.mock("@/lib/reviews/store", () => ({ saveReview, purgeExpiredReviews }));
+vi.mock("@/lib/db", () => ({ db: () => ({}) }));
+// Keep the real submissionKey (it defines the dedupe identity under test); fake only the database-backed runner.
+vi.mock("@/lib/reviews/dedupe", async (orig) => ({ ...(await orig<typeof import("@/lib/reviews/dedupe")>()), runDeduped }));
 vi.mock("@/lib/security/usage", () => ({
   assertReviewQuota, recordUsage, loadUsageLimits: () => ({}), claudeQuotaFor: () => ({}), QuotaExceededError: class extends Error {},
 }));
@@ -58,5 +61,25 @@ describe("executeReview", () => {
     await expect(executeReview("u1", input)).rejects.toThrow("quota");
     expect(recordUsage).not.toHaveBeenCalled();
     expect(performReview).not.toHaveBeenCalled();
+  });
+
+  it("runs the retention purge only after a save, using the configured days", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.01);
+    vi.stubEnv("REVIEW_RETENTION_DAYS", "30");
+    await executeReview("u1", input);
+    expect(purgeExpiredReviews).toHaveBeenCalledWith(30);
+    vi.spyOn(Math, "random").mockReturnValue(0.9);
+    purgeExpiredReviews.mockClear();
+    await executeReview("u1", input);
+    expect(purgeExpiredReviews).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("does not fail the review when the purge fails", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.01);
+    purgeExpiredReviews.mockRejectedValueOnce(new Error("db down"));
+    await expect(executeReview("u1", input)).resolves.toMatchObject({ review_id: "r1" });
+    vi.restoreAllMocks();
   });
 });

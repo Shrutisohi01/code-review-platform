@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
-import { Deduper } from "@/lib/review/dedupe";
 import { performReview, safeError } from "@/lib/review/service";
 import type { ReviewResult } from "@/lib/review/types";
 import { assertReviewQuota, claudeQuotaFor, loadUsageLimits, QuotaExceededError, recordUsage } from "@/lib/security/usage";
 import type { ReviewInput } from "@/lib/validation/review-input";
-import { runDeduped, SubmissionBlockedError } from "./dedupe";
-import { saveReview, type GithubRef } from "./store";
+import { runDeduped, SubmissionBlockedError, submissionKey } from "./dedupe";
+import { purgeExpiredReviews, saveReview, type GithubRef } from "./store";
 
 export interface RunOptions {
   github?: GithubRef;
@@ -19,7 +18,7 @@ export interface RunOptions {
  * the identity, so a new commit is reviewed again.
  */
 export async function executeReview(userId: string, input: ReviewInput, opts: RunOptions = {}): Promise<ReviewResult> {
-  const hash = Deduper.key(`user:${userId}`, opts.github ? { input, github: opts.github } : input);
+  const hash = submissionKey(`user:${userId}`, opts.github ? { input, github: opts.github } : input);
   const replayTtlMs = Number(process.env.REVIEW_DEDUPE_TTL_SEC ?? 600) * 1000;
   return runDeduped(
     userId,
@@ -38,7 +37,10 @@ export async function executeReview(userId: string, input: ReviewInput, opts: Ru
           limitations: [...r.limitations, `Not reviewed: ${opts.notReviewed.join("; ")}.`],
         };
       }
-      return { ...r, review_id: await saveReview(userId, input, r, hash, opts.github).catch(() => null) };
+      const review_id = await saveReview(userId, input, r, hash, opts.github).catch(() => null);
+      // Retention limit (REVIEW_RETENTION_DAYS, off by default). Opportunistic: about 1 save in 20.
+      if (Math.random() < 0.05) await purgeExpiredReviews(Number(process.env.REVIEW_RETENTION_DAYS ?? 0)).catch(() => undefined);
+      return { ...r, review_id };
     },
     { replayTtlMs },
   );
