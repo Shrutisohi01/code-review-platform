@@ -7,7 +7,8 @@ One entry per working day, newest first. Each entry maps to that day's commit(s)
 - Linking now trusts only what GitHub lists for the user's own token (ignores the redirect's `installation_id`), personal accounts only; state cookie binds the round trip.
 - New: `/api/github/connect`, `/api/github/callback`, `/api/github/review`, pages `/github` and `/github/pulls`, review button, PR reference in history. Moved the review pipeline into `src/lib/reviews/run.ts`, shared by both review routes. Partial PR coverage forces `incomplete` with no assessment.
 - 12 new tests (113 total). Live checks: forged state, unlinked installation, bad input and thorough all refused without a GitHub call.
-- Waiting on: you installing the app and linking it (needs approval on GitHub).
+- Installed the app (all 9 repositories), linked it, listed repos and PRs against the real API.
+- Opened a throwaway PR (#1) with an unsafe file and a PNG, reviewed it with JEV only: saved with PR number and commit SHAs, PNG reported as not reviewed, review marked incomplete with no assessment, identical re-request replayed without a new run. Closed the PR and deleted the branch afterwards.
 
 ## 2026-11-29 (late night): phase 4 started
 - README audited and rewritten where phase 3 had made it wrong (status, env vars, architecture, API, UI, limitations, blockers); added sections 18 (phase 4 design and GitHub App setup) and 19 (project history).
