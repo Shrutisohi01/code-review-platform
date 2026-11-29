@@ -23,9 +23,9 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | 2 | Next.js app, paste/upload/diff input, diff parser, review engine, findings UI | Done for direct review. Results screen checked in a browser with one live JEV-only review (2026-11-29) |
 | 2b | Claude analysis layer (JEV-only / standard / thorough), cost controls, duplicate-submission protection | Implemented and unit-tested with mocked providers. Not exercised against the live Anthropic API (no key yet). The original shared-token access control was replaced in phase 3. See section 14 |
 | 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Durable dedupe and account deletion are done (section 17). Remaining: data export, a retention policy, second-user check against a real account |
-| 4 | GitHub App connection, repo and PR listing, read-only PR review | In progress (section 18). Client library, diff trimming, schema and 17 mocked tests are done. The GitHub App does not exist yet, so nothing has run against the real GitHub API; routes and pages are not built |
+| 4 | GitHub App connection, repo and PR listing, read-only PR review | Built and mocked-tested (section 18). The App exists and its credentials were checked against GitHub (`GET /app`). Not yet exercised end to end: installing the app, listing repos and PRs, reviewing a real PR |
 | 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Not started |
-| 6 | Production hardening, deployment docs | Partial: 101 tests (mocked), typecheck and production build pass |
+| 6 | Production hardening, deployment docs | Partial: 113 tests (mocked), typecheck and production build pass |
 
 Not implemented anywhere yet: GitHub repository integration (phase 4 has started, section 18), webhooks, job queue, data export, automatic retention limit, a dashboard beyond the history counts, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting. Phases 1 to 3 are done and the project history is in section 19.
 
@@ -332,7 +332,7 @@ The `retryable` flag on `JevError` records which statuses the docs say may be re
 
 ## 11. Tests
 
-`npm test` runs 101 tests in 9 files with mocked providers, a mocked database and a mocked GitHub: 21 JEV/review tests (below), 42 for the Claude layer and its hybrid flow (section 14), 4 for owner-scoped storage and 1 for account deletion, 8 for rate limits and quotas (section 16), 8 for durable dedupe (section 17), and 17 for the GitHub client and diff trimming (section 18). No API key, database or network is needed and no balance is used.
+`npm test` runs 113 tests in 11 files with mocked providers, a mocked database and a mocked GitHub: 21 JEV/review tests (below), 42 for the Claude layer and its hybrid flow (section 14), 4 for owner-scoped storage and 1 for account deletion, 8 for rate limits and quotas (section 16), 8 for durable dedupe (section 17), and 29 for the GitHub client, diff trimming, the PR review route and the shared review pipeline (section 18). No API key, database or network is needed and no balance is used.
 
 `tests/jev.test.ts` (12):
 - config requires the key and pins the destination (including a trailing slash)
@@ -544,11 +544,20 @@ Goal: a signed-in user connects their GitHub account, picks a repository and an 
 - **Diff, not full files.** `GET /repos/{owner}/{repo}/pulls/{n}` with the diff media type returns one unified diff, which the existing `parseUnifiedDiff` and `performReview` already handle. Before review the diff is trimmed: unsupported or binary files are skipped and reported, and the total is kept under the 100,000-byte input limit, with the review marked as covering only part of the PR when anything is dropped.
 - **Stale revisions.** Each stored PR review records the repository, PR number and the head commit SHA it reviewed, so phase 5 can refuse to attach findings to a newer commit.
 
+### How it works
+
+1. **Connect** (`/github`): "Install on GitHub" sends the user to the app's install page; "Refresh connection" runs GitHub's authorize step for an app that is already installed. Both return to `/api/github/callback` with a `code`. A random `state` is set in an HttpOnly cookie before leaving and must match on return (one use, 10 minutes).
+2. **Link**: the callback exchanges the code for a user token, asks GitHub which installations of this app that token can see, keeps only personal-account installations whose account login equals the user's own login, stores them in `GithubInstallation`, and drops the token. The `installation_id` in the redirect is ignored.
+3. **Browse**: `/github` lists the repositories of each linked installation (installation token, read-only); `/github/pulls?i=&repo=` lists open pull requests. The installation must be linked to the signed-in user, otherwise 404.
+4. **Review**: `POST /api/github/review` takes `{ installationId, repo, pull, analysis }` (analysis is `jev_only` or `standard`; thorough is not offered for PRs). It checks the sign-in, the per-minute limit and the link, reads the PR and its diff, trims the diff, and runs the same pipeline as pasted code (`src/lib/reviews/run.ts`: daily quota, durable dedupe, review, save). The identity used for dedupe includes the head commit, so a new push is reviewed again while an identical one is replayed.
+5. **Result**: saved like any review, with the repository, PR number and head/base commits, shown in `/history` as `owner/repo#12` and on the review page with the short head SHA. Files that were dropped (binary, deleted, unsupported type, rename-only, over the size limit) are listed in the review's limitations and the review is marked incomplete, with no overall assessment, so a partial PR review can never read as a pass.
+
 ### Status
 
-- Done: `src/lib/github/` (config, app JWT, read-only client, diff trimming), the `GithubInstallation` table and the PR columns on `Review` (migration `github_installations`), and 17 mocked tests. Tests found two real problems before any GitHub call existed: inputs were validated after the token request instead of before, and a repository name like `../x` passed the name check and could climb out of `/repos/` in the URL. Both are fixed.
-- Not done: the GitHub App itself (needs you), so nothing has run against the real GitHub API.
-- Still to build: install/link routes and pages, repository and PR pickers, review-a-PR route, results page showing the PR and commit, disconnect, README verification notes.
+- Done and mocked-tested: library, schema, routes, pages, shared pipeline (29 tests). Tests found two real problems early: inputs were validated after the token request, and a repository name like `../x` passed the name check and could climb out of `/repos/` in the URL. Both are fixed.
+- Verified live (2026-11-30): the app credentials work (`GET /app` returns the app with only `metadata: read` and `pull_requests: read` and no webhook events); `/github` renders; an unlinked installation id gets 404, bad input and thorough mode get 422, and a forged callback state lands on `/github?error=state`, all without any GitHub call.
+- Not yet verified: installing the app, linking, listing repositories and pull requests, and reviewing a real PR. Those need the user to approve the installation on GitHub.
+- Not built: organisation installations, a Thorough mode for PRs, reviewing a specific commit range, full-file context (needs Contents read), pagination beyond the first 30 open PRs and 500 repositories.
 
 ### GitHub App setup (do this once per environment)
 

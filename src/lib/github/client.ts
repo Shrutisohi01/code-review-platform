@@ -176,27 +176,28 @@ export class GithubClient {
   }
 
   /**
-   * Proves the signed-in user owns an installation. `code` comes from the install redirect (GitHub App
-   * "request user authorization during installation"). The user token is used for two reads and dropped.
+   * Exchanges the OAuth `code` from the connect/install redirect for a user token, reads who the user is
+   * and which installations of THIS app they can access, then drops the token. The installation_id in the
+   * redirect URL is never trusted: only what GitHub lists for the user's own token counts.
    */
-  async verifyInstallationForUser(code: string, installationId: number): Promise<{ userLogin: string; installation: InstallationInfo }> {
+  async userInstallations(code: string): Promise<{ userLogin: string; installations: InstallationInfo[] }> {
     const tokenRes = await this.send(`${GITHUB_WEB}/login/oauth/access_token`, {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": "code-review-platform" },
       body: JSON.stringify({ client_id: this.config.clientId, client_secret: this.config.clientSecret, code }),
     });
-    const tokenBody = asObj(await this.json(tokenRes));
-    const userToken = str(tokenBody.access_token);
+    const userToken = str(asObj(await this.json(tokenRes)).access_token);
     if (!userToken) throw new GithubError("auth", tokenRes.status);
 
     const userRes = await this.send(`${GITHUB_API}/user`, { headers: this.headers(userToken) });
     const userLogin = str(asObj(await this.json(userRes)).login);
     const listRes = await this.send(`${GITHUB_API}/user/installations?per_page=100`, { headers: this.headers(userToken) });
-    const installs = asObj(await this.json(listRes)).installations;
-    if (!userLogin || !Array.isArray(installs)) throw new GithubError("malformed_response");
-    const match = installs.map(asObj).find((i) => num(i.id) === installationId);
-    if (!match) throw new GithubError("forbidden", 403);
-    const account = asObj(match.account);
-    return { userLogin, installation: { id: installationId, accountLogin: str(account.login), accountType: str(account.type) } };
+    const list = asObj(await this.json(listRes)).installations;
+    if (!userLogin || !Array.isArray(list)) throw new GithubError("malformed_response");
+    const installations = list
+      .map(asObj)
+      .filter((i) => num(i.id) > 0)
+      .map((i) => ({ id: num(i.id), accountLogin: str(asObj(i.account).login), accountType: str(asObj(i.account).type) }));
+    return { userLogin, installations };
   }
 }

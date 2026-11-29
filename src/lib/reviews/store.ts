@@ -9,12 +9,23 @@ import { reviewResult, type ReviewResult } from "@/lib/review/types";
 
 const sourceOf = (input: ReviewInput) => (input.mode === "diff" ? input.diff : input.code);
 
-export async function saveReview(userId: string, input: ReviewInput, result: ReviewResult, inputHash?: string): Promise<string> {
+export interface GithubRef {
+  repo: string;
+  pr: number;
+  headSha: string;
+  baseSha: string;
+}
+
+export async function saveReview(userId: string, input: ReviewInput, result: ReviewResult, inputHash?: string, github?: GithubRef): Promise<string> {
   const source = sourceOf(input);
   const row = await db().review.create({
     data: {
       userId,
       inputHash,
+      githubRepo: github?.repo,
+      githubPr: github?.pr,
+      headSha: github?.headSha,
+      baseSha: github?.baseSha,
       mode: input.mode,
       analysis: input.analysis,
       focus: input.focus,
@@ -43,6 +54,9 @@ export interface ReviewListItem {
   provider: string;
   assessment: string | null;
   findingCount: number;
+  githubRepo: string | null;
+  githubPr: number | null;
+  headSha: string | null;
 }
 
 export async function listReviews(userId: string, opts: { q?: string; take?: number } = {}): Promise<ReviewListItem[]> {
@@ -51,7 +65,7 @@ export async function listReviews(userId: string, opts: { q?: string; take?: num
     where: { userId, ...(q ? { filename: { contains: q, mode: "insensitive" as const } } : {}) },
     orderBy: { createdAt: "desc" },
     take: Math.min(opts.take ?? 50, 100),
-    select: { id: true, createdAt: true, mode: true, analysis: true, focus: true, filename: true, status: true, provider: true, assessment: true, findingCount: true },
+    select: { id: true, createdAt: true, mode: true, analysis: true, focus: true, filename: true, status: true, provider: true, assessment: true, findingCount: true, githubRepo: true, githubPr: true, headSha: true },
   });
 }
 
@@ -62,7 +76,7 @@ export async function getReview(userId: string, id: string) {
   if (!parsed.success) return null;
   const states: Record<string, "RESOLVED" | "IGNORED"> = {};
   for (const f of row.findings) states[f.findingId] = f.status;
-  return { id: row.id, createdAt: row.createdAt, result: { ...parsed.data, review_id: row.id }, states };
+  return { id: row.id, createdAt: row.createdAt, github: row.githubRepo ? { repo: row.githubRepo, pr: row.githubPr, headSha: row.headSha } : null, result: { ...parsed.data, review_id: row.id }, states };
 }
 
 export async function deleteReview(userId: string, id: string): Promise<boolean> {

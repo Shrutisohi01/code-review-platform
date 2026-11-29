@@ -2,6 +2,13 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-30: phase 4 routes and pages
+- Checked the GitHub App credentials against the real API (`GET /app`): read-only permissions, no webhook events.
+- Linking now trusts only what GitHub lists for the user's own token (ignores the redirect's `installation_id`), personal accounts only; state cookie binds the round trip.
+- New: `/api/github/connect`, `/api/github/callback`, `/api/github/review`, pages `/github` and `/github/pulls`, review button, PR reference in history. Moved the review pipeline into `src/lib/reviews/run.ts`, shared by both review routes. Partial PR coverage forces `incomplete` with no assessment.
+- 12 new tests (113 total). Live checks: forged state, unlinked installation, bad input and thorough all refused without a GitHub call.
+- Waiting on: you installing the app and linking it (needs approval on GitHub).
+
 ## 2026-11-29 (late night): phase 4 started
 - README audited and rewritten where phase 3 had made it wrong (status, env vars, architecture, API, UI, limitations, blockers); added sections 18 (phase 4 design and GitHub App setup) and 19 (project history).
 - GitHub library `src/lib/github/`: config, RS256 app JWT, read-only client (pinned hosts, no redirects, installation tokens limited to pull_requests:read + metadata:read, verified installation linking), diff trimming. Migration `github_installations` (`GithubInstallation`, PR fields on `Review`).

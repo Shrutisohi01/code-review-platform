@@ -32,7 +32,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
           {reviews.map((r) => (
             <li key={r.id}>
               <Link href={`/history/${r.id}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-sm">
-                <span className="font-medium">{r.filename ?? "Git diff"}</span>
+                <span className="font-medium">{r.githubRepo ? `${r.githubRepo}#${r.githubPr}` : r.filename ?? "Git diff"}</span>
                 <span className="muted">{r.createdAt.toLocaleString("en-GB", { timeZone: "UTC" })} UTC</span>
                 <span className="muted">{r.analysis} · {r.focus} · {r.provider}</span>
                 <span className="ml-auto">{r.findingCount} finding{r.findingCount === 1 ? "" : "s"}{r.status === "incomplete" ? " · incomplete" : ""}</span>

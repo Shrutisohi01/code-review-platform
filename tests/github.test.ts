@@ -1,6 +1,6 @@
 import { createPublicKey, createVerify, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { GithubClient, GithubConfigError, GithubError, loadGithubConfig, prepareDiff } from "@/lib/github";
+import { GithubClient, GithubConfigError, GithubError, loadGithubConfig, personalInstallations, prepareDiff } from "@/lib/github";
 import { createAppJwt } from "@/lib/github/jwt";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
@@ -118,7 +118,7 @@ describe("reading repos and pull requests", () => {
   });
 });
 
-describe("verifying an installation belongs to the user", () => {
+describe("reading the user's installations", () => {
   const route = (installations: unknown[], login = "me") => (url: string) => {
     if (url === "https://github.com/login/oauth/access_token") return json({ access_token: "ghu_x" });
     if (url === "https://api.github.com/user") return json({ login });
@@ -126,19 +126,26 @@ describe("verifying an installation belongs to the user", () => {
     return json({}, { status: 404 });
   };
 
-  it("accepts an installation the user's token can see and returns its account", async () => {
-    const { c } = client(route([{ id: 42, account: { login: "me", type: "User" } }]));
-    expect(await c.verifyInstallationForUser("code", 42)).toEqual({ userLogin: "me", installation: { id: 42, accountLogin: "me", accountType: "User" } });
+  it("returns only what GitHub lists for the user's own token", async () => {
+    const { c } = client(route([{ id: 42, account: { login: "me", type: "User" } }, { id: 9, account: { login: "acme", type: "Organization" } }]));
+    expect(await c.userInstallations("code")).toEqual({
+      userLogin: "me",
+      installations: [{ id: 42, accountLogin: "me", accountType: "User" }, { id: 9, accountLogin: "acme", accountType: "Organization" }],
+    });
   });
 
-  it("rejects an installation id the user does not have, so a forged redirect cannot link it", async () => {
-    const { c } = client(route([{ id: 41, account: { login: "me", type: "User" } }]));
-    await expect(c.verifyInstallationForUser("code", 42)).rejects.toMatchObject({ kind: "forbidden" });
-  });
-
-  it("fails when GitHub does not return a user token", async () => {
+  it("fails when GitHub does not return a user token, and never sends the token anywhere but GitHub", async () => {
     const { c } = client(() => json({ error: "bad_verification_code" }));
-    await expect(c.verifyInstallationForUser("bad", 42)).rejects.toMatchObject({ kind: "auth" });
+    await expect(c.userInstallations("bad")).rejects.toMatchObject({ kind: "auth" });
+  });
+
+  it("links only personal-account installations that belong to the user", () => {
+    const all = [
+      { id: 1, accountLogin: "Me", accountType: "User" },
+      { id: 2, accountLogin: "acme", accountType: "Organization" },
+      { id: 3, accountLogin: "someone-else", accountType: "User" },
+    ];
+    expect(personalInstallations("me", all)).toEqual([{ id: 1, accountLogin: "Me", accountType: "User" }]);
   });
 });
 

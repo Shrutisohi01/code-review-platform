@@ -15,6 +15,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
       <UserBar user={user} />
       <div className="mb-4 flex items-center gap-3">
         <h1 className="text-xl font-semibold">Saved review</h1>
+        {review.github && <span className="text-sm">{review.github.repo}#{review.github.pr} <span className="muted">@ {review.github.headSha?.slice(0, 7)}</span></span>}
         <span className="muted text-sm">{review.createdAt.toLocaleString("en-GB", { timeZone: "UTC" })} UTC</span>
         <span className="ml-auto"><DeleteReviewButton id={review.id} /></span>
       </div>
