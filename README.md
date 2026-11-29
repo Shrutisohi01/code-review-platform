@@ -576,7 +576,7 @@ Daily detail is in `CHANGELOG.md`; commits are on `main`.
 | 2026-11-29 | `ecd9dc9` | Database-backed per-user rate limits and daily quotas |
 | 2026-11-29 | `51a9905` | Next.js 16.4.4 to 16.4.6 after a build reported known advisories |
 | 2026-11-29 | `32abee3` | Durable duplicate-submission protection and account deletion |
-| 2026-11-29 | (this commit) | README brought up to date; phase 4 started: GitHub client library, diff trimming, schema, tests |
+| 2026-11-29 | `c985d8c` | README brought up to date; phase 4 started: GitHub client library, diff trimming, schema, tests |
 
 ### What was verified live, and what was not
 
