@@ -33,6 +33,7 @@
     "next-env.d.ts",
     "src",
     "scripts",
+    "eval",
     "tests",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"

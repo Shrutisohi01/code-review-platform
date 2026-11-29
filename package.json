@@ -15,7 +15,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
-    "check:isolation": "tsx --env-file-if-exists=.env.local scripts/check-isolation.ts"
+    "check:isolation": "tsx --env-file-if-exists=.env.local scripts/check-isolation.ts",
+    "eval:quality": "tsx --env-file-if-exists=.env.local eval/run.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.4.0",
