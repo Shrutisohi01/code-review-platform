@@ -2,6 +2,12 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-29 (late night): phase 4 started
+- README audited and rewritten where phase 3 had made it wrong (status, env vars, architecture, API, UI, limitations, blockers); added sections 18 (phase 4 design and GitHub App setup) and 19 (project history).
+- GitHub library `src/lib/github/`: config, RS256 app JWT, read-only client (pinned hosts, no redirects, installation tokens limited to pull_requests:read + metadata:read, verified installation linking), diff trimming. Migration `github_installations` (`GithubInstallation`, PR fields on `Review`).
+- 17 new tests (101 total). They caught validation running after the token request and a `../x` repo name passing the check; both fixed.
+- Waiting on: creating the GitHub App (README section 18). No real GitHub API call has been made.
+
 ## 2026-11-29 (night)
 - Durable duplicate-submission protection in Neon (migration `durable_dedupe`: `Review.inputHash`, `ReviewLock`): stored-review replay, cross-instance one-at-a-time lock, 60 s block after an uncertain failure. `/api/reviews` now returns 409 for blocked duplicates.
 - Account deletion: `/account` page with typed confirmation, cascading delete of all user data, cookie cleared.

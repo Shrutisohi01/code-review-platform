@@ -17,11 +17,12 @@ model User {
   image         String?
   createdAt     DateTime  @default(now())
 
-  accounts Account[]
-  sessions Session[]
-  reviews  Review[]
-  usage    UsageEvent[]
-  locks    ReviewLock[]
+  accounts            Account[]
+  sessions            Session[]
+  reviews             Review[]
+  usage               UsageEvent[]
+  locks               ReviewLock[]
+  githubInstallations GithubInstallation[]
 }
 
 model Account {
@@ -66,24 +67,29 @@ model VerificationToken {
 // --- Review history ---
 
 model Review {
-  id         String   @id @default(cuid())
-  userId     String
-  mode       String // paste | upload | diff
-  analysis   String // jev_only | standard | thorough
-  focus      String
-  filename   String?
-  inputBytes Int
+  id           String   @id @default(cuid())
+  userId       String
+  mode         String // paste | upload | diff
+  analysis     String // jev_only | standard | thorough
+  focus        String
+  filename     String?
+  inputBytes   Int
   // Submitted code is stored so the owner can reopen the review with highlights.
   // Deleting the review deletes it. Never exposed to other users.
-  source     String   @db.Text
-  status     String // complete | incomplete
-  provider   String
-  assessment String?
-  findingCount Int    @default(0)
-  result     Json
+  source       String   @db.Text
+  status       String // complete | incomplete
+  provider     String
+  assessment   String?
+  findingCount Int      @default(0)
+  result       Json
   // sha256 of (user, input, options): lets an identical resubmission replay this stored result.
-  inputHash  String?
-  createdAt  DateTime @default(now())
+  inputHash    String?
+  // Set for reviews of a GitHub pull request: which repo/PR and the exact commits reviewed.
+  githubRepo   String?
+  githubPr     Int?
+  headSha      String?
+  baseSha      String?
+  createdAt    DateTime @default(now())
 
   user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   findings FindingState[]
@@ -136,4 +142,18 @@ model ReviewLock {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, hash])
+}
+
+// A GitHub App installation the user has proven they own (verified at link time, see README section 18).
+// Only personal-account installations are accepted in the first version.
+model GithubInstallation {
+  userId         String
+  installationId Int
+  accountLogin   String
+  accountType    String
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, installationId])
 }

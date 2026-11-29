@@ -1,3 +1,5 @@
+Order of checks: signed-in user (401), per-minute rate limit (429), Zod validation (422), thorough-mode rate limit (429), then inside the duplicate-submission guard: daily review quota (429), the review itself, and saving the result. The body also takes `analysis`: `jev_only` | `standard` (default) | `thorough`. Responses: 200 with the review result (plus `review_id` and `cached`), 401 not signed in, 409 an identical submission is already running or may still be processing, 422 for invalid input or an unparsable diff, 429 for a local limit, quota or JEV rate limit, 503 for a missing key/config, 502 for other JEV failures (the message says when the outcome is uncertain), 500 for anything else (generic "Review failed.").
+
 # Code Review Platform (JEV)
 
 An AI code review tool built on the JEV decision API. Developers paste code, upload a source file, or submit a unified Git diff. The server asks JEV a set of structured questions about each region of code, then turns the answers into located findings in a split-pane UI.
@@ -19,13 +21,13 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 |---|---|---|
 | 1 | JEV integration: config, client, errors, schemas, verification scripts | Done. Verified against the real API: one model-list call and one decision call |
 | 2 | Next.js app, paste/upload/diff input, diff parser, review engine, findings UI | Done for direct review. Results screen checked in a browser with one live JEV-only review (2026-11-29) |
-| 2b | Claude analysis layer (JEV-only / standard / thorough), cost controls, shared-token access control, duplicate-submission protection | Implemented and unit-tested with mocked providers. Not exercised against the live Anthropic API or in a browser with live data. See section 14 |
+| 2b | Claude analysis layer (JEV-only / standard / thorough), cost controls, duplicate-submission protection | Implemented and unit-tested with mocked providers. Not exercised against the live Anthropic API (no key yet). The original shared-token access control was replaced in phase 3. See section 14 |
 | 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Durable dedupe and account deletion are done (section 17). Remaining: data export, a retention policy, second-user check against a real account |
-| 4 | GitHub App connection, repo and PR listing, read-only PR review | Not started |
+| 4 | GitHub App connection, repo and PR listing, read-only PR review | In progress (section 18). Client library, diff trimming, schema and 17 mocked tests are done. The GitHub App does not exist yet, so nothing has run against the real GitHub API; routes and pages are not built |
 | 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Not started |
-| 6 | Production hardening, deployment docs | Partial: 84 tests (mocked), typecheck and production build pass |
+| 6 | Production hardening, deployment docs | Partial: 101 tests (mocked), typecheck and production build pass |
 
-Not implemented anywhere yet: per-user authentication (only a shared access token exists, section 14), database/Prisma, history and dashboard pages, GitHub integration, webhooks, job queue, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting.
+Not implemented anywhere yet: GitHub repository integration (phase 4 has started, section 18), webhooks, job queue, data export, automatic retention limit, a dashboard beyond the history counts, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting. Phases 1 to 3 are done and the project history is in section 19.
 
 ---
 
@@ -68,16 +70,24 @@ Defined in `.env.example` (placeholders only):
 | `JEV_MODEL_NAME` | No | `jev-latest` | Sent as `model` on each decision request |
 | `JEV_TIMEOUT_MS` | No | `30000` | Per-request timeout, must be 1000-120000. Not in `.env.example` |
 
-Claude, access-control and limit variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `CLAUDE_*`, `REVIEW_ACCESS_TOKEN`, ...) are documented in section 14 and `.env.example`.
+| `DATABASE_URL` | Yes (phase 3) | none | Neon pooled connection string, used by the app at runtime |
+| `DIRECT_URL` | For migrations | falls back to `DATABASE_URL` | Neon direct (non-pooled) string, used by `prisma migrate` |
+| `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | Yes (phase 3) | none | GitHub OAuth app used for sign-in |
+| `AUTH_SECRET` | Yes (phase 3) | none | Random secret for Auth.js sessions (`openssl rand -base64 32`) |
+| `REVIEW_DAILY_USER_REVIEW_CAP`, `REVIEW_DAILY_USER_CLAUDE_CAP` | No | `100`, `50` | Per-user daily quotas (section 16) |
+| `REVIEW_DAILY_CLAUDE_REQUEST_CAP` | No | `200` | Server-wide daily Claude cap, shared across instances |
+| `REVIEW_DEDUPE_TTL_SEC` | No | `600` | How long a finished identical submission can be replayed (section 17) |
+
+Claude variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `CLAUDE_*`, ...) are documented in section 14 and `.env.example`. `REVIEW_ACCESS_TOKEN` and `ALLOW_UNAUTHENTICATED` are leftovers from phase 2b and are no longer read by the API.
 
 ### Deployment
 
-1. Set `JEV_AI_API_KEY` (and optionally the others) in the host's environment or secret settings. Do not commit it.
+1. Set `JEV_AI_API_KEY`, `DATABASE_URL`, `DIRECT_URL`, `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` and `AUTH_SECRET` (and optionally the others) in the host's environment or secret settings. Do not commit them. Run `npm run db:deploy` to apply migrations. Create a separate GitHub OAuth app whose callback URL is your production domain.
 2. Redeploy after any change to environment variables.
 3. Verify connectivity with `GET /api/jev/health`. It returns the destination, model name and whether the model is available. It never returns credentials and never runs inference.
 4. Use separate keys for development and production.
 
-The in-memory rate limiter, daily Claude cap and duplicate-submission cache work per server instance. With several instances or serverless functions, replace them with a shared store. In production set `REVIEW_ACCESS_TOKEN`, or `/api/reviews` returns 503 (section 14).
+Rate limits, quotas and duplicate-submission protection are stored in the database, so they are shared across instances (sections 16 and 17). Auth.js needs the production URL to be trusted by your host; check the Auth.js deployment notes before going live. Not yet tested on a real deployment.
 
 ---
 
@@ -144,12 +154,17 @@ Switching to the SDK later is possible: it would need the same `baseURL` as well
 src/
   app/
     layout.tsx, page.tsx, globals.css      UI shell
-    api/reviews/route.ts                   POST: validate, rate-limit, run review
+    signin/, history/, history/[id]/       sign-in page, review history, saved review
+    account/                               what is stored, delete account
+    api/auth/[...nextauth]/route.ts        Auth.js handlers (GitHub sign-in)
+    api/reviews/route.ts                   POST: sign-in, rate limit, validate, quota, dedupe, run, save
+    api/history/...                        list, read, delete, resolve/ignore (owner only)
     api/jev/health/route.ts                GET: model-list check only
     api/review/capabilities/route.ts       GET: which modes can run (no secrets)
   components/
     review-app.tsx                         client: input modes, editor, submit/cancel
-    result-view.tsx                        client: summary, code pane, findings list
+    result-view.tsx                        client: summary, code pane, findings list (saves resolve/ignore)
+    user-bar.tsx, delete-review-button.tsx finding-details.tsx
   lib/
     jev/                                   everything JEV-specific
       config.ts   errors.ts   schemas.ts   client.ts   index.ts
@@ -157,13 +172,18 @@ src/
       types.ts   diff.ts   sources.ts   engine.ts   hybrid.ts   dedupe.ts   service.ts
     claude/                                everything Claude-specific
       config.ts   errors.ts   schema.ts   client.ts   prompt.ts   redact.ts   usage.ts   index.ts
-    security/access.ts, limits.ts          access token, rate limits, daily Claude cap
+    security/usage.ts                      database-backed rate limits and quotas
+    security/access.ts, limits.ts          phase 2b leftovers (in-memory); limits.ts is only a fallback for scripts/tests
+    reviews/store.ts, dedupe.ts            owner-scoped persistence, durable dedupe, account deletion
+    db/index.ts                            Prisma client (Neon adapter)
+    auth/index.ts                          Auth.js config, currentUser()
     validation/review-input.ts             request validation and file rules
+prisma/schema.prisma, prisma/migrations/   database schema and migrations
 scripts/verify-jev.ts                      model check + single decision call
-tests/jev.test.ts, tests/review.test.ts
+tests/                                     jev, review, claude, hybrid, ui, store, usage, durable-dedupe
 ```
 
-Stack: Next.js 16 (App Router), React 19, TypeScript 7 (strict, `noUncheckedIndexedAccess`), Tailwind CSS 4, Monaco (`@monaco-editor/react`), Lucide icons, Zod 4, Vitest 5, tsx.
+Stack: Next.js 16 (App Router), React 19, TypeScript 7 (strict, `noUncheckedIndexedAccess`), Tailwind CSS 4, Monaco (`@monaco-editor/react`), Lucide icons, Zod 4, Vitest 5, tsx, Prisma 7 with Neon Postgres, Auth.js v5 (beta).
 
 Server components render the static shell; interactive editor and results are client components; all review work happens in route handlers. JEV code is isolated in `src/lib/jev/` so it can be tested with mocked `fetch`.
 
@@ -201,7 +221,7 @@ Order of checks: access token, rate limit (10 per minute per caller, plus 3 per 
 
 `GET /api/jev/health` returns `{ destination, model, modelAvailable }` or a 503 with a generic message.
 
-`/api/reviews` is protected by a shared access token (`REVIEW_ACCESS_TOKEN`) and refuses to run in production without one. This is not per-user authentication; see section 14 before any public deployment. The health and capabilities routes are unauthenticated and return no secrets.
+History routes (`/api/history...`) and `/api/reviews` require a signed-in user and only ever touch that user's own rows (section 15). The health and capabilities routes are unauthenticated and return no secrets.
 
 ---
 
@@ -249,7 +269,8 @@ JEV charges credits per run. One real review costs one request per file. Use `np
 - **Controls:** byte counter against the limit, Review button (disabled when empty or over the limit), Cancel while running, 90-second client timeout. A timeout or cancel shows a message warning that the request may still have been processed.
 - **Results summary:** assessment banner (amber for incomplete or mock, neutral for no flags, red for needs attention), finding count, model name, severity counts, summary text and a list of limitations.
 - **Split pane:** read-only Monaco showing the reviewed source (a file picker appears for multi-file diffs) and the findings list.
-- **Findings list:** search, severity filter, category filter, expandable details, file and line reference. Clicking a finding opens the file, scrolls to its first line and highlights its range (amber for flagged ranges, blue for the active one). Copy button, Resolve and Ignore toggles (kept in the browser's memory only; lost on refresh).
+- **Findings list:** search, severity filter, category filter, expandable details, file and line reference. Clicking a finding opens the file, scrolls to its first line and highlights its range (amber for flagged ranges, blue for the active one). Copy button, Resolve and Ignore toggles (saved to the database for stored reviews, so they survive a refresh).
+- **Accounts and history (phase 3):** GitHub sign-in page, a history list with search by file name and counts from stored data, reopening a saved review, deleting a review, and an account page with account deletion.
 - **Honest empty states:** "Nothing was flagged." versus "No findings match the filters."
 - **Theming:** light and dark follow `prefers-color-scheme`, including Monaco. There is no manual toggle.
 - **Accessibility:** tabs use `role="tab"`, controls have labels, errors use `role="alert"`, focus rings are visible. No full audit has been done.
@@ -311,7 +332,7 @@ The `retryable` flag on `JevError` records which statuses the docs say may be re
 
 ## 11. Tests
 
-`npm test` runs 63 tests with mocked providers (the 21 JEV/review tests described here plus 42 for the Claude layer, listed in section 14). No API key is needed and no balance is used.
+`npm test` runs 101 tests in 9 files with mocked providers, a mocked database and a mocked GitHub: 21 JEV/review tests (below), 42 for the Claude layer and its hybrid flow (section 14), 4 for owner-scoped storage and 1 for account deletion, 8 for rate limits and quotas (section 16), 8 for durable dedupe (section 17), and 17 for the GitHub client and diff trimming (section 18). No API key, database or network is needed and no balance is used.
 
 `tests/jev.test.ts` (12):
 - config requires the key and pins the destination (including a trailing slash)
@@ -345,21 +366,21 @@ Not yet tested: the results screen with live data in a browser, the file upload 
 - A flagged region can be up to 20 lines, so line ranges are coarse.
 - Large files are only partly analyzed (16 regions per file in general focus, 320 lines), and the review is marked incomplete. Splitting a file into several requests is possible but would multiply cost and has not been built.
 - The `jev-latest` token limit is undocumented. A very large `state` may be rejected with 422.
-- No per-user authentication (shared token only), no persistence, no history, no dashboard. Resolve/ignore resets on refresh.
-- No GitHub integration, webhooks or PR comments.
+- No dashboard beyond the history counts, no data export and no automatic retention limit. Ownership isolation has been tested with mocks and a throwaway user, not with a second real account.
+- No GitHub repository integration, webhooks or PR comments yet (phase 4 has started, section 18).
 - Rate limits, daily quotas and duplicate-submission protection are shared through the database and keyed by user id (sections 16 and 17).
 - Monaco loads its code from a CDN (jsdelivr) by default, so the editor needs internet access.
 - shadcn/ui and ESLint were not added.
-- Duplicate-submission protection is now stored in the database (section 17). A replay needs the stored review, so a deleted review or one that failed to save is run (and billed) again.
+- Duplicate-submission replay needs the stored review, so a deleted review or one that failed to save is run (and billed) again (section 17).
 - The `testing` and `informational` categories exist in the schema but are not produced.
 
 ---
 
 ## 13. Roadmap
 
-**Phase 3: persistence and history.** Add authentication (Auth.js), PostgreSQL with Prisma, review records, history page with search, reopen and delete, dashboard counts computed from stored data only, saved resolve/ignore state, ownership checks on every operation, and durable duplicate-submission protection. Replace the in-memory rate limiter and shared token.
+**Phase 3: persistence and history. Done** (sections 15 to 17): Auth.js with GitHub, Neon Postgres with Prisma, history with search, reopen and delete, counts from stored data, saved resolve/ignore, ownership checks, shared rate limits and quotas, durable dedupe, account deletion. Left over: data export, a retention limit, a second-user test.
 
-**Phase 4: GitHub, read-only.** A GitHub App with least-privilege read permissions, repository selection, PR listing and details, changed-file and diff retrieval, size and type validation, reviewing a PR through the same engine, and results shown in the app. No comments are posted.
+**Phase 4: GitHub, read-only (started, section 18).** A GitHub App with least-privilege read permissions, repository selection, PR listing and details, changed-file and diff retrieval, size and type validation, reviewing a PR through the same engine, and results shown in the app. No comments are posted.
 
 **Phase 5: publishable reviews.** Optional inline PR comments after explicit user approval, validated against GitHub's current review-comment and diff-position rules, idempotency, stale-revision handling, and webhook signature verification and delivery de-duplication if webhooks are added.
 
@@ -423,24 +444,23 @@ Production: set the same variables in the host's secret/environment settings and
 
 ### Data handling
 
-Submitted code is sent to JEV, and in `standard`/`thorough` also to Anthropic. Before sending to Claude, obvious secrets (common key formats, private-key blocks, credentials in URLs, secret-named assignments) are masked on a best-effort basis; this does not catch every secret. Only the relevant excerpts are sent, not the repository. This app stores nothing durable (results of recent identical submissions are kept in memory for the dedupe window). This project does not state either provider's retention or training policy: consult their terms and your organisation's rules. Suggested code is shown as a preview with a copy button and is never applied, executed, committed or merged.
+Submitted code is sent to JEV, and in `standard`/`thorough` also to Anthropic. Before sending to Claude, obvious secrets (common key formats, private-key blocks, credentials in URLs, secret-named assignments) are masked on a best-effort basis; this does not catch every secret. Only the relevant excerpts are sent, not the repository. Since phase 3 this app stores each review and its submitted code in its database for the signed-in owner (section 15), and the owner can delete it. This project does not state either provider's retention or training policy: consult their terms and your organisation's rules. Suggested code is shown as a preview with a copy button and is never applied, executed, committed or merged.
 
 ### Access control (read before deploying publicly)
 
-`/api/reviews` now requires `REVIEW_ACCESS_TOKEN` (a shared secret sent as `Authorization: Bearer ...`, entered in the UI and kept in `sessionStorage`). In production (`NODE_ENV=production`) the endpoint returns 503 until it is set, unless `ALLOW_UNAUTHENTICATED=true`. This is a shared secret, **not per-user authentication**: it gives no per-user limits, revocation or audit trail. Rate limits (10 reviews/min, 3 thorough/min per caller) and the daily cap are in-memory and per instance; with several instances or serverless functions each keeps its own counters, so use a shared store such as Redis first. The caller IP comes from `x-forwarded-for`, which a client can spoof unless your proxy overwrites it.
+Superseded in phase 3: `/api/reviews` now requires a signed-in user (GitHub sign-in, database sessions), limits are per user and shared through the database (sections 15 to 17). The phase 2b shared token (`REVIEW_ACCESS_TOKEN`) is no longer read.
 
 ### Remaining deployment blockers
 
-1. Per-user authentication and per-user quotas (phase 3). The shared token is a stopgap for a small trusted group.
-2. Shared rate limiting / daily cap / dedupe store if running more than one instance.
-3. The Claude path has only been tested with mocked responses: run a few reviews against the real API (with a low `CLAUDE_MAX_BUDGET_USD_PER_REVIEW`) and confirm structured output works on your chosen model before relying on it.
-4. The results screen with live data has still not been checked in a browser.
-5. Quality of the hybrid has not been measured; build an evaluation set before making accuracy claims.
-6. Monaco still loads from a CDN, and ESLint is not configured.
+1. The Claude path has only been tested with mocked responses: run a few reviews against the real API (with a low `CLAUDE_MAX_BUDGET_USD_PER_REVIEW`) and confirm structured output works on your chosen model before relying on it. No Anthropic key has been available yet.
+2. Quality of the review has not been measured; build an evaluation set before making accuracy claims. In one live JEV-only test a single line of SQL concatenation was flagged critical for bug, security and maintainability, of which only the security flag is clearly right.
+3. Not yet tested on a real deployment (production OAuth app, HTTPS cookies, more than one instance).
+4. Monaco still loads from a CDN, and ESLint is not configured.
+5. `npm audit` lists 5 findings in the `prisma` CLI chain (high) and `monaco-editor`/`dompurify` (low); none is in the runtime path, and the suggested Prisma fix is a downgrade, so it was not applied.
 
 ### Tests
 
-`npm test` (63 tests, all mocked, no keys or network): config and missing-key behaviour, request construction, structured-response validation, validated/rejected/unresolved candidates, invalid line references and file paths, prompt-injection text, redaction, standard mode skipping Claude, thorough mode independent findings and dedup, provider disagreements, request and budget limits, failures/timeouts/uncertain outcomes, duplicate submissions, access control, rate and daily limits, JEV-only operation, and rendering of the new finding fields and usage notices.
+`tests/claude.test.ts` and `tests/hybrid.test.ts` (all mocked, no keys or network) cover: config and missing-key behaviour, request construction, structured-response validation, validated/rejected/unresolved candidates, invalid line references and file paths, prompt-injection text, redaction, standard mode skipping Claude, thorough mode independent findings and dedup, provider disagreements, request and budget limits, failures/timeouts/uncertain outcomes, duplicate submissions, access control, rate and daily limits, JEV-only operation, and rendering of the new finding fields and usage notices.
 
 ---
 
@@ -454,7 +474,7 @@ Status: migrated to a Neon dev database and checked manually on 2026-11-29. Veri
 - **Ownership:** every function in `src/lib/reviews/store.ts` filters on the session's user id. A review that is missing and one owned by someone else give the same 404. Covered by `tests/store.test.ts`.
 - **API:** `POST /api/reviews` requires sign-in (401 otherwise) and saves the result (`review_id` in the response; a failed save does not discard a paid-for review). `GET /api/history?q=`, `GET|DELETE /api/history/[id]`, `PUT /api/history/[id]/findings/[findingId]`.
 - **UI:** `/signin`, `/history` (search by file name, counts from stored data), `/history/[id]` (reopen, delete). Resolve/ignore is saved for stored reviews.
-- **Removed:** the shared access-token field in the UI. `src/lib/security/access.ts` is no longer used by the route and is slated for removal.
+- **Removed:** the shared access-token field in the UI. `src/lib/security/access.ts` and the in-memory parts of `limits.ts` and `review/dedupe.ts` are no longer used by the route; they remain only because older tests import them and can be deleted.
 - **Stored data:** the submitted code is stored with each review so it can be reopened. This is a decision to revisit before a public launch (retention period, encryption at rest, a "do not store code" option).
 
 ### Setup
@@ -466,8 +486,7 @@ Status: migrated to a Neon dev database and checked manually on 2026-11-29. Veri
 ### Still open in phase 3
 
 - Data export and an automatic retention limit (dedupe, quotas and deletion are done, see sections 16 and 17).
-- Account deletion, data export and a retention policy.
-- Real-environment verification of everything above.
+- A second-user isolation check against a real second account, and a real deployment test.
 
 ---
 
@@ -508,3 +527,66 @@ Replaces the in-memory cache in the API route (the old `src/lib/review/dedupe.ts
 - Cascades remove the user's sign-in accounts, sessions, reviews with their stored code, finding states, usage counters and locks (`deleteAccount` in `src/lib/reviews/store.ts`).
 - **Verified live:** a throwaway user with one row in each of the seven related tables was deleted through `deleteAccount` against Neon and all seven were gone, with the real user untouched. The page renders in the browser. The form itself was not submitted, because that would delete the signed-in account.
 - **Not covered:** it does not revoke the app in the user's GitHub settings (the page says how), and nothing is deleted at JEV or Anthropic. Users who delete lose their quota history, so deleting and re-registering resets the daily caps; per-user caps assume one real account per person.
+
+---
+
+## 18. Phase 4: GitHub, read-only (in progress)
+
+Goal: a signed-in user connects their GitHub account, picks a repository and an open pull request, and the app reviews the PR's diff with the same engine, showing results in the app. Nothing is ever written to GitHub in this phase: no comments, no statuses, no commits.
+
+### Design decisions
+
+- **A separate GitHub App**, not the sign-in OAuth app. A GitHub App has per-repository installation, fine-grained permissions and short-lived tokens. Permissions requested: **Pull requests: read** and **Metadata: read** (mandatory). Not requested: Contents, Issues, anything with write. Webhooks are off. Contents read will be added only if full-file context becomes necessary.
+- **Raw `fetch`, no Octokit**, like the JEV client: the surface is small (app JWT signed with `node:crypto`, installation token, five read endpoints), the destination is pinned to `https://api.github.com` and `https://github.com`, redirects are disabled, and the client is easy to test with a mocked `fetch`.
+- **Installation tokens, minted per use.** The server signs a short-lived app JWT with the private key, exchanges it for an installation token restricted to `pull_requests:read` + `metadata:read`, and caches it in memory until a minute before expiry. User OAuth tokens are not stored for repository access.
+- **Linking an installation is verified.** The install redirect (`installation_id` in the URL) is spoofable, so the app uses the "request user authorization during installation" flow: it exchanges the returned `code` once for a user token, checks that `GET /user/installations` lists that installation for this user, then discards the token. The flow carries a `state` value bound to the session to stop cross-site forgery.
+- **Personal-account installations only in the first version.** For an organisation installation the app could not tell later whether the user who linked it is still a member, so a former member would keep read access to private code. Organisation support needs a membership re-check and is listed as open.
+- **Diff, not full files.** `GET /repos/{owner}/{repo}/pulls/{n}` with the diff media type returns one unified diff, which the existing `parseUnifiedDiff` and `performReview` already handle. Before review the diff is trimmed: unsupported or binary files are skipped and reported, and the total is kept under the 100,000-byte input limit, with the review marked as covering only part of the PR when anything is dropped.
+- **Stale revisions.** Each stored PR review records the repository, PR number and the head commit SHA it reviewed, so phase 5 can refuse to attach findings to a newer commit.
+
+### Status
+
+- Done: `src/lib/github/` (config, app JWT, read-only client, diff trimming), the `GithubInstallation` table and the PR columns on `Review` (migration `github_installations`), and 17 mocked tests. Tests found two real problems before any GitHub call existed: inputs were validated after the token request instead of before, and a repository name like `../x` passed the name check and could climb out of `/repos/` in the URL. Both are fixed.
+- Not done: the GitHub App itself (needs you), so nothing has run against the real GitHub API.
+- Still to build: install/link routes and pages, repository and PR pickers, review-a-PR route, results page showing the PR and commit, disconnect, README verification notes.
+
+### GitHub App setup (do this once per environment)
+
+1. GitHub → Settings → Developer settings → GitHub Apps → New GitHub App.
+2. Name: unique (for example `code-review-platform-dev-<yourname>`). Homepage URL: `http://localhost:3000`.
+3. Callback URL: `http://localhost:3000/api/github/callback`. Tick "Request user authorization (OAuth) during installation". Leave "Expire user authorization tokens" on.
+4. Webhook: untick Active.
+5. Repository permissions: Pull requests = Read-only; Metadata = Read-only. Nothing else.
+6. Where can this app be installed: Only on this account.
+7. Create it, then generate a client secret and a private key (a `.pem` download). Keep both out of chat and out of Git.
+8. Put the values in `.env.local`: `GITHUB_APP_ID`, `GITHUB_APP_SLUG` (the name in the app's URL), `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, and `GITHUB_APP_PRIVATE_KEY_BASE64` (`base64 -i your-key.pem | tr -d '\n'`).
+
+---
+
+## 19. Project history
+
+Daily detail is in `CHANGELOG.md`; commits are on `main`.
+
+| Date | Commit | What |
+|---|---|---|
+| 2026-11-13 | `e9e9397` | Baseline already in place: phase 1 (JEV client, config, errors, schemas, verification scripts), phase 2 (Next.js app, paste/upload/diff input, diff parser, review engine, findings UI) and phase 2b (Claude analysis layer, cost controls). Git repository created, made public on GitHub |
+| 2026-11-14 | `466af2c` | Phase 3 code: Prisma schema, Auth.js GitHub sign-in, owner-scoped review store, history pages and API, saved resolve/ignore, sign-in required on `/api/reviews`, shared-token UI removed |
+| 2026-11-29 | `39f199f` | First migration applied to Neon (needed the Mac's DNS changed: the router's resolver refused the Neon host) |
+| 2026-11-29 | `05897f2` | Phase 3 checked by hand: sign-in, one real JEV-only review, history, reopen, persisted resolve, delete |
+| 2026-11-29 | `ecd9dc9` | Database-backed per-user rate limits and daily quotas |
+| 2026-11-29 | `51a9905` | Next.js 16.4.4 to 16.4.6 after a build reported known advisories |
+| 2026-11-29 | `32abee3` | Durable duplicate-submission protection and account deletion |
+| 2026-11-29 | (this commit) | README brought up to date; phase 4 started: GitHub client library, diff trimming, schema, tests |
+
+### What was verified live, and what was not
+
+Verified against real services: JEV model list and decision calls (phase 1), GitHub sign-in, Neon migrations, one real review end to end, history, persisted resolve, delete with cascade, the per-minute rate limit (10 allowed, then 429), replay of an identical submission, the one-at-a-time lock, cascade deletion on a throwaway user.
+
+Not verified: anything involving Anthropic (no key yet), the real GitHub API for pull requests, a second user account, cancel and timeout in the browser, dark mode, multi-file diffs against real JEV, a real deployment, review quality.
+
+### Gotchas learned
+
+- A running dev server caches its Prisma client; restart it after `prisma generate`.
+- Prisma 7 does not read `.env.local` itself; `prisma.config.ts` loads it.
+- Next.js 16 renamed `middleware` to `proxy`; auth checks live in routes and pages.
+- If Neon's host does not resolve, check the machine's DNS before the connection string.
