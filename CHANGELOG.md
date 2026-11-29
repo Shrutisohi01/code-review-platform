@@ -7,6 +7,8 @@ One entry per working day, newest first. Each entry maps to that day's commit(s)
 - 8 new tests (75 total, mocked). Live check: 12 invalid requests gave 10 x 422 then 2 x 429.
 - Gotcha: a running dev server caches the Prisma client, so restart it after `prisma generate`.
 - Not verified: exhausting a real daily quota, behaviour with more than one instance.
+- Upgraded Next.js 16.4.4 -> 16.4.6: one production build failed with a `SecurityFatalError` (installed version has known advisories). Typecheck, 75 tests and three consecutive builds pass on 16.4.6.
+- `npm audit` still lists 5 findings, none in the app's runtime path: `prisma` CLI plus its `@prisma/config` and `effect` dependencies (high; the only suggested fix is downgrading to prisma 6.12, not done), and `monaco-editor`/`dompurify` (low). Revisit when Prisma 7 ships a patch.
 
 ## 2026-11-14
 - Phase 3 scaffold: Prisma 7 schema (Auth.js tables, `Review`, `FindingState`), Neon adapter, Auth.js v5 with GitHub sign-in and database sessions.
