@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { currentUser } from "@/lib/auth";
 import { GithubError, definitelyNotApplied, githubConfigured } from "@/lib/github";
-import { MAX_COMMENTS_PER_PUBLICATION, buildDraft, checkFresh, editedBody, reviewPayload, type Draft } from "@/lib/github/publish";
+import { MAX_COMMENTS_PER_PUBLICATION, buildDraft, checkFresh, reviewPayload, type Draft } from "@/lib/github/publish";
 import { githubClient, linkedInstallations } from "@/lib/github/server";
 import { AlreadyPublishedError, claimPublication, finishPublication, listPublications } from "@/lib/reviews/publish-store";
 import { getReview } from "@/lib/reviews/store";
@@ -42,7 +42,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if ("error" in ctx && ctx.error) return ctx.error;
     const c = ctx as Exclude<typeof ctx, { error: unknown }>;
     const fresh = checkFresh(c.reviewedSha, c.pull.headSha, c.pull.state);
-    const draft: Draft = buildDraft({ repo: c.repo, pr: c.pr, headSha: c.reviewedSha, reviewId: c.review.id, findings: c.review.result.findings, diff: c.diff });
+    const draft: Draft = buildDraft({ repo: c.repo, pr: c.pr, headSha: c.reviewedSha, reviewId: c.review.id, findings: c.review.result.findings, diff: c.diff, analysisMode: c.review.result.analysis_mode });
     const publications = await listPublications(user.id, c.review.id);
     const taken = new Set(publications.filter((p) => p.status === "posted" || p.status === "unknown" || p.status === "claimed").flatMap((p) => p.findingIds));
     return NextResponse.json({
@@ -61,7 +61,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
 const postBody = z.object({
   findingIds: z.array(z.string().max(100)).min(1).max(MAX_COMMENTS_PER_PUBLICATION),
-  edits: z.record(z.string(), z.string().max(4000)).default({}),
   // The head commit the user saw in the preview. If the PR moved since, nothing is posted.
   headSha: z.string().min(7).max(64),
   approved: z.literal(true),
@@ -86,16 +85,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!fresh.ok) return NextResponse.json({ error: `Not posted: ${fresh.reason}.` }, { status: 409 });
 
     const findings = c.review.result.findings;
-    const draft = buildDraft({ repo: c.repo, pr: c.pr, headSha: c.reviewedSha, reviewId: c.review.id, findings, diff: c.diff });
+    const draft = buildDraft({ repo: c.repo, pr: c.pr, headSha: c.reviewedSha, reviewId: c.review.id, findings, diff: c.diff, analysisMode: c.review.result.analysis_mode });
     const wanted = new Set(parsed.data.findingIds);
     const chosen = draft.comments.filter((d) => wanted.has(d.findingId));
     if (chosen.length !== wanted.size) return NextResponse.json({ error: "One or more selected findings cannot be posted as inline comments." }, { status: 422 });
-    for (const d of chosen) {
-      const edit = parsed.data.edits[d.findingId]?.trim();
-      const f = findings.find((x) => x.id === d.findingId);
-      if (edit && f) d.body = editedBody(edit, f, c.review.id);
-    }
-
     let publicationId: string;
     try {
       publicationId = await claimPublication(user.id, c.review.id, c.reviewedSha, chosen.map((d) => ({ findingId: d.findingId, fingerprint: d.fingerprint })));

@@ -24,8 +24,8 @@ const { GET, POST } = await import("@/app/api/reviews/[id]/publish/route");
 const diff = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n one\n+two\n+three\n";
 const finding = (id: string, o: Partial<Finding> = {}): Finding => ({
   id, title: "T", severity: "high", category: "security", file_path: "src/a.ts", start_line: 2, end_line: 3, description: "d", impact: null,
-  suggested_fix: null, suggested_code: null, confidence: 0.9, providers: ["jev"], origin: "jev_only", claude_verdict: null, evidence: null,
-  uncertainty: null, claude_confidence: null, location_precision: "region", jev_severity: null, ...o,
+  suggested_fix: null, suggested_code: null, confidence: 0.9, providers: ["jev", "claude"], origin: "jev_enhanced", claude_verdict: "validated", evidence: "proof",
+  uncertainty: null, claude_confidence: "high", location_precision: "region", jev_severity: null, ...o,
 });
 const H1 = "a1".repeat(20);
 const H2 = "b2".repeat(20);
@@ -38,7 +38,7 @@ beforeEach(() => {
   process.env.GITHUB_PUBLISH_ENABLED = "true";
   currentUser.mockResolvedValue({ id: "u1" });
   rateLimitedDb.mockResolvedValue(false);
-  getReview.mockResolvedValue({ id: "r1", github: { repo: "me/app", pr: 3, headSha: H1 }, result: { findings: [finding("f1"), finding("f2", { end_line: 40, start_line: 40 })] } });
+  getReview.mockResolvedValue({ id: "r1", github: { repo: "me/app", pr: 3, headSha: H1 }, result: { analysis_mode: "standard", findings: [finding("f1"), finding("f2", { end_line: 40, start_line: 40 }), finding("fj", { providers: ["jev"], origin: "jev_only", claude_verdict: null, evidence: null })] } });
   gh.getPull.mockResolvedValue({ headSha: H1, state: "open" });
   gh.getPullDiff.mockResolvedValue(diff);
   gh.createPullReview.mockResolvedValue({ id: "99", url: "https://github.com/me/app/pull/3#r" });
@@ -101,13 +101,20 @@ describe("POST publish: sending", () => {
     expect(payload.comments).toHaveLength(1);
     expect(store.finishPublication).toHaveBeenCalledWith("pub1", { status: "posted", githubReviewId: "99", githubUrl: expect.any(String) });
   });
-  it("applies edits but keeps the automated notice and marker", async () => {
-    await post({ ...ok, edits: { f1: "my wording @someone" } });
+  it("posts Claude's text with the automated notice and marker, and ignores any client-supplied text", async () => {
+    await post({ ...ok, edits: { f1: "attacker text @someone" } });
     const body = gh.createPullReview.mock.calls[0]![3].comments[0].body as string;
-    expect(body).toContain("my wording");
-    expect(body).not.toMatch(/@someone/);
+    expect(body).toContain("Evidence: proof");
+    expect(body).not.toContain("attacker text");
     expect(body).toContain("Automated review finding");
     expect(body).toContain("jev-review:r1:f1");
+  });
+  it("refuses a JEV-only finding and a JEV-only review", async () => {
+    expect((await post({ ...ok, findingIds: ["fj"] })).status).toBe(422);
+    getReview.mockResolvedValue({ id: "r1", github: { repo: "me/app", pr: 3, headSha: H1 }, result: { analysis_mode: "jev_only", findings: [finding("f1")] } });
+    expect((await post(ok)).status).toBe(422);
+    expect(store.claimPublication).not.toHaveBeenCalled();
+    expect(gh.createPullReview).not.toHaveBeenCalled();
   });
   it("on a definite GitHub refusal releases the claim and says nothing was posted", async () => {
     gh.createPullReview.mockRejectedValue(new GithubError("invalid", 422));
@@ -135,7 +142,7 @@ describe("GET preview", () => {
     const b = await res.json();
     expect(b.fresh).toContain("new commits");
     expect(b.comments).toHaveLength(1);
-    expect(b.ineligible).toHaveLength(1);
+    expect(b.ineligible).toHaveLength(2);
     expect(gh.createPullReview).not.toHaveBeenCalled();
     expect(store.claimPublication).not.toHaveBeenCalled();
   });

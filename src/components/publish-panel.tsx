@@ -26,12 +26,11 @@ interface Preview {
   publications: Publication[];
 }
 
-/** Lets the owner choose findings, edit the text, and approve posting them to the pull request. Nothing is pre-selected. */
+/** Lets the owner choose which Claude-assessed findings to post, read the exact text, and approve posting them to the pull request. Nothing is pre-selected. */
 export function PublishPanel({ reviewId, headSha }: { reviewId: string; headSha: string }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [edits, setEdits] = useState<Record<string, string>>({});
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ posted: number; url: string | null } | null>(null);
@@ -67,7 +66,7 @@ export function PublishPanel({ reviewId, headSha }: { reviewId: string; headSha:
     setError(null);
     try {
       const picked = [...selected];
-      const body = { findingIds: picked, edits: Object.fromEntries(picked.filter((id) => edits[id]?.trim()).map((id) => [id, edits[id]])), headSha, approved: true };
+      const body = { findingIds: picked, headSha, approved: true };
       const res = await fetch(`/api/reviews/${reviewId}/publish`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Posting failed.");
@@ -102,7 +101,7 @@ export function PublishPanel({ reviewId, headSha }: { reviewId: string; headSha:
         <button type="button" className="muted text-xs underline" onClick={() => setOpen(false)}>Close</button>
       </div>
       <p className="muted text-xs">
-        Choose the findings to post. Nothing is selected by default and nothing is posted until you tick the approval box and press Post. Comments are posted as one review of type comment (never approve or request changes) and say they are automated.
+        Only findings that Claude assessed can be posted. Nothing is selected by default and nothing is posted until you tick the approval box and press Post. Comments are posted as one review of type comment (never approve or request changes) and say they are automated.
       </p>
       {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
       {!preview && !error && <p className="muted text-sm">Loading preview…</p>}
@@ -121,15 +120,8 @@ export function PublishPanel({ reviewId, headSha }: { reviewId: string; headSha:
                     {c.taken && <span className="muted"> (already posted or locked)</span>}
                   </span>
                 </label>
-                <textarea
-                  aria-label={`Comment text for ${c.path} line ${c.line}`}
-                  className="mt-2 w-full rounded border bg-transparent p-2 font-mono text-xs"
-                  rows={6}
-                  disabled={c.taken}
-                  value={edits[c.findingId] ?? c.body.split("\n\n_Automated")[0] ?? ""}
-                  onChange={(e) => { setApproved(false); setEdits((m) => ({ ...m, [c.findingId]: e.target.value })); }}
-                />
-                <p className="muted mt-1 text-xs">The automated-review notice and a hidden marker are always appended.</p>
+                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded border p-2 text-xs" aria-label={`Comment text for ${c.path} line ${c.line}`}>{c.body.replace(/\n?<!--.*-->$/, "")}</pre>
+                <p className="muted mt-1 text-xs">This is exactly what will be posted. It is generated from Claude's findings and cannot be edited.</p>
               </li>
             ))}
           </ul>

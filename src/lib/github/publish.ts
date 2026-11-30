@@ -10,6 +10,7 @@ import type { Finding } from "@/lib/review/types";
 export const MAX_COMMENTS_PER_PUBLICATION = 20;
 export const MAX_COMMENT_BODY = 4000;
 
+
 export interface DraftComment {
   findingId: string;
   path: string;
@@ -58,32 +59,38 @@ function plain(s: string): string {
     .trim();
 }
 
-/** Markers and disclosure that every posted comment carries, including user-edited ones. */
+/** The disclosure and hidden marker every posted comment carries. */
 function footer(f: Finding, reviewId: string): string[] {
   return [
     "",
-    `_Automated review finding${f.providers.includes("claude") ? " (JEV + Claude)" : " (JEV classification only)"}; may be wrong. Please verify before acting._`,
+    `_Automated review finding (${f.origin === "claude_independent" ? "found by Claude" : "JEV candidate checked by Claude"}); may be wrong. Please verify before acting._`,
     `<!-- jev-review:${reviewId}:${f.id} -->`,
   ];
 }
 
-export const MAX_EDIT_LENGTH = 2000;
-
-/** The user's own wording replaces the generated text; the disclosure and marker are always kept. */
-export function editedBody(text: string, f: Finding, reviewId: string): string {
-  return [plain(text).slice(0, MAX_EDIT_LENGTH), ...footer(f, reviewId)].join("\n");
-}
-
+/**
+ * Comments are built only from what Claude established: its evidence, impact and fix. JEV-only findings carry
+ * a classification and no explanation, so they never reach this function (see whyNotPostable).
+ */
 export function commentBody(f: Finding, reviewId: string): string {
-  const lines = [
-    `**${plain(f.title)}** (${f.severity} ${f.category})`,
-    "",
-    plain(f.description),
-  ];
+  const lines = [`**${plain(f.title)}** (${f.severity} ${f.category})`, "", plain(f.description)];
+  if (f.evidence) lines.push("", `Evidence: ${plain(f.evidence)}`);
+  if (f.impact) lines.push("", `Impact: ${plain(f.impact)}`);
   if (f.suggested_fix) lines.push("", `Suggested fix: ${plain(f.suggested_fix)}`);
+  if (f.uncertainty) lines.push("", `Caveat: ${plain(f.uncertainty)}`);
   lines.push(...footer(f, reviewId));
   const body = lines.join("\n");
   return body.length > MAX_COMMENT_BODY ? `${body.slice(0, MAX_COMMENT_BODY - 20)}\n…` : body;
+}
+
+/** Null when the finding may be posted; otherwise the reason it may not. Only Claude-assessed findings qualify. */
+export function whyNotPostable(f: Finding): string | null {
+  if (!f.providers.includes("claude")) return "JEV-only finding: it has a classification but no explanation, so it is not posted";
+  if (f.claude_verdict === "rejected") return "Claude rejected this finding";
+  if (f.claude_verdict === "unresolved") return "Claude could not confirm this finding";
+  if (!f.evidence) return "Claude gave no code evidence for this finding";
+  if (f.location_precision === "uncertain") return "its location could not be verified";
+  return null;
 }
 
 export function buildDraft(opts: {
@@ -93,14 +100,16 @@ export function buildDraft(opts: {
   reviewId: string;
   findings: Finding[];
   diff: string;
+  analysisMode: "jev_only" | "standard" | "thorough";
 }): Draft {
   const lines = commentableLines(opts.diff);
   const comments: DraftComment[] = [];
   const ineligible: IneligibleFinding[] = [];
   for (const f of opts.findings) {
     const no = (reason: string) => ineligible.push({ findingId: f.id, title: f.title, reason });
-    if (f.claude_verdict === "rejected") { no("Claude rejected this finding"); continue; }
-    if (f.location_precision === "uncertain") { no("its location could not be verified"); continue; }
+    if (opts.analysisMode === "jev_only") { no("this review used JEV only; publishing needs a Standard or Thorough (Claude) review"); continue; }
+    const why = whyNotPostable(f);
+    if (why) { no(why); continue; }
     const set = lines.get(f.file_path);
     if (!set) { no("file is not part of the reviewed diff"); continue; }
     const end = f.end_line;

@@ -20,7 +20,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
         <span className="muted text-sm">{review.createdAt.toLocaleString("en-GB", { timeZone: "UTC" })} UTC</span>
         <span className="ml-auto"><DeleteReviewButton id={review.id} /></span>
       </div>
-      {review.github?.headSha && <PublishPanel reviewId={review.id} headSha={review.github.headSha} />}
+      {review.github?.headSha && review.result.analysis_mode !== "jev_only" && <PublishPanel reviewId={review.id} headSha={review.github.headSha} />}
       <ResultView result={review.result} initialStates={review.states} />
     </main>
   );

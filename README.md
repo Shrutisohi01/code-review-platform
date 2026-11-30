@@ -25,7 +25,7 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Durable dedupe, account deletion, data export, an optional retention limit and a real-database two-user isolation check are done (sections 17 and 20). Phase 3 has no open items except a real deployment test |
 | 4 | GitHub App connection, repo and PR listing, read-only PR review | Working end to end on a real PR, checked by hand on 2026-11-30 (section 18). Not built: organisation installs, Thorough mode for PRs, full-file context. No comments are posted (that is phase 5) |
 | 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Built, posting disabled and untested against real GitHub (section 22) |
-| 6 | Production hardening, deployment docs | Partial: 157 tests (mocked), typecheck and production build pass |
+| 6 | Production hardening, deployment docs | Partial: 161 tests (mocked), typecheck and production build pass |
 
 Not implemented anywhere yet: GitHub repository integration (phase 4 has started, section 18), webhooks, job queue, data export, automatic retention limit, a dashboard beyond the history counts, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting. Phases 1 to 3 are done and the project history is in section 19.
 
@@ -337,7 +337,7 @@ The `retryable` flag on `JevError` records which statuses the docs say may be re
 
 ## 11. Tests
 
-`npm test` runs 157 tests in 14 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
+`npm test` runs 161 tests in 14 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
 
 `tests/jev.test.ts` (12):
 - config requires the key and pins the destination (including a trailing slash)
@@ -635,7 +635,7 @@ Goal: replace "review quality is unmeasured" with numbers. Everything below exis
 
 ---
 
-## 22. Phase 5: publishing inline PR comments (built, posting not yet enabled)
+## 22. Phase 5: publishing inline PR comments (built; only for Claude-analysed reviews; posting off)
 
 **Status:** built and tested with a mocked GitHub. Real posting is untested and disabled: the GitHub App has no write permission and `GITHUB_PUBLISH_ENABLED` is unset.
 
@@ -644,11 +644,11 @@ Goal: replace "review quality is unmeasured" with numbers. Everything below exis
 **Design rules**
 1. **Explicit approval:** posting happens only from a button the signed-in owner clicks on a preview of the exact payload. Default selection is nothing. No automatic posting, ever.
 2. **COMMENT only:** the review event is always `COMMENT`. The tool never approves or requests changes.
-3. **Eligibility (`src/lib/github/publish.ts`):** a finding becomes a comment only if its file is in the reviewed diff, its end line is a new-side line inside a hunk, it was not rejected by Claude, and its location is not "uncertain". Multi-line ranges are used only when every line is in the diff; otherwise a single-line comment on the last line. Ineligible findings are listed with the reason.
+3. **Eligibility (`src/lib/github/publish.ts`):** only findings that Claude assessed can be posted: a JEV candidate Claude validated, or a finding Claude found itself, with Claude's code evidence. JEV-only findings (a classification with no explanation) never qualify, and a JEV-only review offers no publishing at all (the panel is hidden). On top of that the file must be in the reviewed diff and the end line must be a new-side line inside a hunk, and the location must not be "uncertain". Multi-line ranges are used only when every line is in the diff; otherwise a single-line comment on the last line. Ineligible findings are listed with the reason.
 4. **Stale revisions:** the review stores the head SHA it analysed. Before posting, the current head is fetched; if the SHA differs or the PR is not open, publishing is refused and the user must run a new review. `commit_id` is always pinned to the reviewed SHA.
 5. **Duplicate protection:** because GitHub has no idempotency key, we keep our own. `PublishedFinding` has primary key `(reviewId, findingId)`; a finding is claimed in the database before the request is sent, so a double click, retry or second tab fails at the database. A `Publication` that ends `unknown` (the request may have reached GitHub) is never retried automatically.
 6. **Safe text:** comment text escapes `<`, `>` and `@` (no mentions or HTML injected into someone's PR), is capped at 4,000 characters, states it is automated and may be wrong, and carries a hidden marker `jev-review:<review>:<finding>`. At most 20 comments per publication.
-7. **Honest content:** JEV findings carry a classification and a generic description, not an explanation (see section 21 on unmeasured quality). Comments say so; the user can see exactly what will be posted.
+7. **No human-written comments:** the text is generated from Claude's evidence, impact, suggested fix and caveat, and cannot be edited in the UI or supplied through the API (the server ignores any client text). The human's role is the decision: read the exact comment, choose which to post, approve. Reason: a person rewriting automated findings defeats the purpose, and generic JEV-only text is not worth posting.
 8. **Rate limits:** one GitHub request per publication, an app-side per-user limit, and a hard stop on 403/429 (no automatic retry).
 9. **Feature flag:** real posting additionally requires `GITHUB_PUBLISH_ENABLED=true`.
 
@@ -658,12 +658,12 @@ Goal: replace "review quality is unmeasured" with numbers. Everything below exis
 - `src/lib/github/publish.ts`: pure core (eligibility, ranges, escaping, stale check, COMMENT-only payload, user edits that keep the disclosure and marker).
 - `GithubClient.createPullReview`: the only write call. It requests a separate `pull_requests: write` installation token at the moment of posting; every read still uses a read-only token.
 - `src/lib/reviews/publish-store.ts`: `claimPublication` (transaction, primary key = duplicate guard), `finishPublication`, `listPublications`.
-- `GET /api/reviews/{id}/publish` (preview, changes nothing) and `POST` (post). The installation is found from the user's own linked installations, never from the request. POST re-runs every check: signed in, flag exactly `true`, explicit `approved: true`, 1 to 20 selected findings, the PR head must equal both what the user previewed and what was reviewed, the PR must be open, every selected finding must still be eligible, 5 publishes per hour, then claim, then send.
+- `GET /api/reviews/{id}/publish` (preview, changes nothing) and `POST` (post). The installation is found from the user's own linked installations, never from the request. POST re-runs every check: signed in, flag exactly `true`, explicit `approved: true`, 1 to 20 selected findings, the PR head must equal both what the user previewed and what was reviewed, the PR must be open, every selected finding must still be eligible (Claude-assessed), 5 publishes per hour, then claim, then send.
 - Outcome handling: a 4xx from GitHub means nothing was created, so the claims are released and the user may retry. A timeout, network error, 5xx or unreadable answer is recorded `unknown`: the findings stay locked and the user is told to check the PR, because a retry could duplicate comments.
-- UI (`PublishPanel` on the saved-review page): opt-in panel, no finding pre-selected, exact text shown and editable, notice that the disclosure and marker are always appended, a separate approval checkbox that resets on any change, list of findings that cannot be posted with reasons, publish history.
-- Tests: 17 for Phase 5 (core 8, routes and client 9 with a mocked GitHub). 157 total.
-- Verified in the running app (read-only, flag off) on the saved review of closed PR #1: panel loads, shows "the pull request is closed" and "posting is turned off", checkboxes disabled. **No comment has ever been posted to GitHub.**
+- UI (`PublishPanel` on the saved-review page): opt-in panel, no finding pre-selected, exact text shown read-only, a separate approval checkbox that resets on any change, list of findings that cannot be posted with reasons, publish history.
+- Tests: 21 for Phase 5 (core 12, routes and client 9, mocked GitHub). 161 total.
+- Verified in the running app (read-only, flag off) while the panel still accepted JEV-only findings: on the saved review of closed PR #1 it loaded and showed "the pull request is closed"; on a throwaway PR #2 it listed three comments. That behaviour was then removed (see above). **No comment has ever been posted to GitHub.** PR #2 was closed and its branch deleted.
 
-**Observed weakness:** on that review JEV produced three findings (bug, security, maintainability) on the identical region (lines 1 to 8), all critical, each with the same generic text. Posting all three would be noise. The panel leaves them for the user to choose; merging findings that share a region is a possible follow-up.
+**Why Claude-only:** on both test PRs JEV produced three findings (bug, security, maintainability) on the identical region, all critical, with the same generic text. That is not worth posting, and a person editing it would not fix it. Publishing is therefore dormant until an Anthropic key is configured and a Standard or Thorough review exists.
 
-**Still to do before real use:** widen the App to Pull requests: read and write (the installation must accept it), set `GITHUB_PUBLISH_ENABLED=true`, open a throwaway PR, review it, and post to it to verify what the docs do not state (the status for a line outside the diff, multi-line comments, the exact permission needed). Not yet built: publications in the account export, rate-limit header handling beyond stopping on 403/429.
+**Still to do before real use (needs an Anthropic key):** run a Standard review of a throwaway PR, widen the App to Pull requests: read and write (the installation must accept it), set `GITHUB_PUBLISH_ENABLED=true`, and post to it to verify what the docs do not state (the status for a line outside the diff, multi-line comments, the exact permission needed). Not yet built: publications in the account export, rate-limit header handling beyond stopping on 403/429.

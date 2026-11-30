@@ -2,6 +2,9 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-30 (late night, 2): publishing limited to Claude-assessed findings
+- After trying the panel on a throwaway PR (#2, now closed), changed the design on the user's feedback: JEV-only findings are generic and human-edited comments defeat the purpose of an automated reviewer. Only findings Claude assessed (with evidence) can be posted, comments are generated from Claude's evidence/impact/fix and are not editable, and the panel is hidden for JEV-only reviews. Live posting test deferred until an Anthropic key exists. 161 tests.
+
 ## 2026-11-30 (late night): Phase 5 preview and publish route
 - Added the publish preview/POST routes, a write-scoped client call, the claim/finish store, and the opt-in panel on the saved-review page. Posting is gated by `GITHUB_PUBLISH_ENABLED` and the App still has read-only permission, so nothing can be posted. Failed vs uncertain GitHub outcomes are handled separately (release vs lock). 17 Phase 5 tests, 157 total.
 - Verified the preview against real GitHub on the saved review of closed PR #1 (read-only). Found and removed a dead import in `api/reviews/route.ts` that failed the typecheck.

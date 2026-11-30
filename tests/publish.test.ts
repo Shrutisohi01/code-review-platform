@@ -21,10 +21,10 @@ const diff = [
 const f = (o: Partial<Finding> = {}): Finding => ({
   id: "f1", title: "Hardcoded <secret> @bob", severity: "high", category: "security", file_path: "src/a.ts",
   start_line: 2, end_line: 3, description: "desc @team", impact: null, suggested_fix: "use env", suggested_code: null,
-  confidence: 0.9, providers: ["jev"], origin: "jev_only", claude_verdict: null, evidence: null, uncertainty: null,
-  claude_confidence: null, location_precision: "region", jev_severity: null, ...o,
+  confidence: 0.9, providers: ["jev", "claude"], origin: "jev_enhanced", claude_verdict: "validated", evidence: "line 2 concatenates input", uncertainty: null,
+  claude_confidence: "high", location_precision: "region", jev_severity: null, ...o,
 });
-const base = { repo: "me/app", pr: 3, headSha: "h1", reviewId: "r1", diff };
+const base = { repo: "me/app", pr: 3, headSha: "h1", reviewId: "r1", diff, analysisMode: "standard" as const };
 
 describe("commentableLines", () => {
   it("lists new-side lines in hunks, not deleted lines or gaps", () => {
@@ -48,9 +48,29 @@ describe("buildDraft", () => {
       f({ id: "b", file_path: "src/zzz.ts" }),
       f({ id: "c", claude_verdict: "rejected" }),
       f({ id: "d", location_precision: "uncertain" }),
+      f({ id: "e", claude_verdict: "unresolved" }),
+      f({ id: "g", evidence: null }),
     ] });
     expect(d.comments).toHaveLength(0);
-    expect(d.ineligible.map((i) => i.findingId)).toEqual(["a", "b", "c", "d"]);
+    expect(d.ineligible.map((i) => i.findingId)).toEqual(["a", "b", "c", "d", "e", "g"]);
+  });
+  it("never posts JEV-only findings, even inside a Claude review", () => {
+    const d = buildDraft({ ...base, findings: [f({ id: "j", providers: ["jev"], origin: "jev_only", claude_verdict: null, evidence: null })] });
+    expect(d.comments).toHaveLength(0);
+    expect(d.ineligible[0]!.reason).toContain("JEV-only");
+  });
+  it("posts nothing at all from a JEV-only review", () => {
+    const d = buildDraft({ ...base, analysisMode: "jev_only", findings: [f()] });
+    expect(d.comments).toHaveLength(0);
+    expect(d.ineligible[0]!.reason).toContain("Standard or Thorough");
+  });
+  it("accepts a Claude-only finding and uses Claude's evidence, impact and caveat", () => {
+    const d = buildDraft({ ...base, findings: [f({ origin: "claude_independent", claude_verdict: null, impact: "data leak", uncertainty: "maybe sanitised upstream" })] });
+    const b = d.comments[0]!.body;
+    expect(b).toContain("Evidence: line 2 concatenates input");
+    expect(b).toContain("Impact: data leak");
+    expect(b).toContain("Caveat: maybe sanitised upstream");
+    expect(b).toContain("found by Claude");
   });
   it("neutralises mentions and html and marks the comment as automated", () => {
     const b = buildDraft({ ...base, findings: [f()] }).comments[0]!.body;
