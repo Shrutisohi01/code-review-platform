@@ -101,7 +101,7 @@ export function ReviewApp() {
       <section className="panel p-4 space-y-3" aria-label="Submit code">
         <div className="flex flex-wrap items-center gap-2" role="tablist">
           {(["paste", "upload", "diff"] as Mode[]).map((m) => (
-            <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
+            <button type="button" key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
               className={`rounded-md px-3 py-1.5 text-sm ${mode === m ? "bg-[var(--accent)] text-white" : "panel"}`}>
               {m === "paste" ? "Paste code" : m === "upload" ? "Upload file" : "Git diff"}
             </button>
@@ -159,10 +159,10 @@ export function ReviewApp() {
 
         <div className="flex items-center gap-3 text-sm">
           <span className={tooBig ? "text-red-500" : "muted"}>{bytes.toLocaleString()} / {MAX_INPUT_BYTES.toLocaleString()} bytes</span>
-          {mode === "upload" && upload && <button className="underline muted" onClick={() => setUpload(null)}>Remove {upload.name}</button>}
+          {mode === "upload" && upload && <button type="button" className="underline muted" onClick={() => setUpload(null)}>Remove {upload.name}</button>}
           <div className="ml-auto flex gap-2">
-            {loading && <button onClick={() => ctrl.current?.abort()} className="panel px-3 py-1.5">Cancel</button>}
-            <button disabled={loading || !content.trim() || tooBig || (analysis === "thorough" && !confirmThorough)} onClick={submit}
+            {loading && <button type="button" onClick={() => ctrl.current?.abort()} className="panel px-3 py-1.5">Cancel</button>}
+            <button type="button" disabled={loading || !content.trim() || tooBig || (analysis === "thorough" && !confirmThorough)} onClick={submit}
               className="inline-flex items-center gap-2 rounded-md bg-[var(--accent)] px-4 py-1.5 text-white disabled:opacity-50">
               {loading && <Loader2 size={14} className="animate-spin" />} {loading ? "Reviewing…" : "Review"}
             </button>

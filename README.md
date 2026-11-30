@@ -25,7 +25,7 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Durable dedupe, account deletion, data export, an optional retention limit and a real-database two-user isolation check are done (sections 17 and 20). Phase 3 has no open items except a real deployment test |
 | 4 | GitHub App connection, repo and PR listing, read-only PR review | Working end to end on a real PR, checked by hand on 2026-11-30 (section 18). Not built: organisation installs, Thorough mode for PRs, full-file context. No comments are posted (that is phase 5) |
 | 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Built, posting disabled and untested against real GitHub (section 22) |
-| 6 | Production hardening, deployment docs | Partial: 161 tests (mocked), typecheck and production build pass |
+| 6 | Production hardening, deployment docs | In progress: headers, config check, health, lint, CI, Dockerfile written (section 23); no real deployment yet. 173 tests (mocked) |
 
 Not implemented anywhere yet: GitHub repository integration (phase 4 has started, section 18), webhooks, job queue, data export, automatic retention limit, a dashboard beyond the history counts, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting. Phases 1 to 3 are done and the project history is in section 19.
 
@@ -55,6 +55,8 @@ Without `JEV_AI_API_KEY` the app still runs, using a mock provider (see section 
 | `npm test` | Vitest, no network, no API key needed |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run check:isolation` | Creates two throwaway users in the database from `DATABASE_URL`, checks that one cannot read, change, delete, replay or export the other's data, and always deletes them. Calls no provider (section 20) |
+| `npm run lint` | Biome lint |
+| `npm run check:env` | Reports missing or unsafe configuration by name (section 23) |
 | `npm run eval:quality` | Quality evaluation runner. `-- --dry-run` plans for free; billable runs need `--yes` (section 21) |
 | `npm run jev:verify` | Checks the pinned destination, then calls `GET /v1/models`. Reports whether `jev-latest` is listed. Never runs inference |
 | `npm run jev:decision` | Does the model check, then makes exactly ONE small billable decision call. Writes `.jev-decision-check.json` first and refuses to run again unless `--force` is passed |
@@ -337,7 +339,7 @@ The `retryable` flag on `JevError` records which statuses the docs say may be re
 
 ## 11. Tests
 
-`npm test` runs 161 tests in 14 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
+`npm test` runs 173 tests in 16 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
 
 `tests/jev.test.ts` (12):
 - config requires the key and pins the destination (including a trailing slash)
@@ -667,3 +669,19 @@ Goal: replace "review quality is unmeasured" with numbers. Everything below exis
 **Why Claude-only:** on both test PRs JEV produced three findings (bug, security, maintainability) on the identical region, all critical, with the same generic text. That is not worth posting, and a person editing it would not fix it. Publishing is therefore dormant until an Anthropic key is configured and a Standard or Thorough review exists.
 
 **Still to do before real use (needs an Anthropic key):** run a Standard review of a throwaway PR, widen the App to Pull requests: read and write (the installation must accept it), set `GITHUB_PUBLISH_ENABLED=true`, and post to it to verify what the docs do not state (the status for a line outside the diff, multi-line comments, the exact permission needed). Not yet built: publications in the account export, rate-limit header handling beyond stopping on 403/429.
+
+---
+
+## 23. Phase 6: hardening and deployment (in progress)
+
+Done and verified locally:
+- **Security headers:** a per-request nonce Content-Security-Policy (`src/proxy.ts`, `src/lib/security/csp.ts`, 4 tests) plus static headers (HSTS, nosniff, frame denial, referrer and permissions policies, COOP) in `next.config.mjs`. Verified in the running app: all headers present on pages and API routes, 24 nonced scripts, the Monaco editor renders. A first check wrongly reported no violations; a closer look at the saved-review page found the policy was blocking Monaco's stylesheet from the CDN (`style-src` lacked it). Fixed, covered by a test, and re-verified (the stylesheet is attached). In a production build the sign-in page loads over http with the production policy (no `unsafe-eval`). **Not verified:** the editor page under the production policy (needs a signed-in session on a production build), and Monaco's web workers under `strict-dynamic`; if they are blocked Monaco falls back to the main thread rather than failing. Every page is now rendered per request (`dynamic = "force-dynamic"` in the root layout) so the nonce can be applied, including the 404 page.
+- **Config check:** `npm run check:env` / `src/lib/config/env.ts` (6 tests) reports missing or unsafe settings by name only: short `AUTH_SECRET`, non-postgres or TLS-disabled `DATABASE_URL`, missing public auth URL in production, a half-configured GitHub App; warns about absent optional keys.
+- **Health:** new public `GET /api/health` (database round trip, no detail, no-store). The old `/api/jev/health` leaked the provider endpoint and spent a provider call to anyone, so it now requires sign-in.
+- **Lint:** ESLint was tried and abandoned because `typescript-eslint` does not support TypeScript 7; Biome is used instead (`npm run lint`, no errors). It found real issues, now fixed: eight buttons without `type="button"` (would submit a surrounding form), five `any` types, two assignments inside expressions, and unsupported ARIA attributes. Seven warnings and eleven infos remain, none blocking.
+- **Dependencies:** `npm audit fix` cleared the dompurify/monaco finding. Three high findings remain in the Prisma CLI chain (dev tooling; the only fix is a breaking downgrade); documented in `DEPLOYMENT.md`.
+- **CI:** `.github/workflows/ci.yml` (typecheck, lint, tests, build, audit gated on critical). Rehearsed from a clean copy with an empty environment: every step returned 0. **It has not run on GitHub yet.** The build needs only placeholder `DATABASE_URL` and `AUTH_SECRET`.
+- **Container and docs:** `Dockerfile` (standalone output, non-root, health check), `.dockerignore`, and `DEPLOYMENT.md` (steps, Kubernetes notes, post-deploy checklist, known gaps). **The image has not been built** because Docker is not installed on this machine.
+
+Not done: a real deployment, structured logging/metrics, backup/restore test, self-hosting Monaco, organisation installs, a second signed-in user test.
+

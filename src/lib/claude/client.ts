@@ -22,7 +22,7 @@ export interface ClaudeAnalyzer {
 
 /** The slice of the SDK we use, so tests can inject a fake. */
 export interface MessagesApi {
-  messages: { create(params: any): Promise<Anthropic.Message> };
+  messages: { create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> };
 }
 
 const FORMAT = zodOutputFormat(analysisOutput);

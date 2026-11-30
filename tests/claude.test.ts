@@ -31,13 +31,13 @@ describe("configuration", () => {
 
 describe("request construction and response validation", () => {
   it("sends model, bounded max_tokens, system prompt, JSON-schema format and no retries on the client", async () => {
-    let params: any;
-    const a = createClaudeAnalyzer(loadClaudeConfig(ENV), { messages: { create: async (p) => ((params = p), msg(OK)) } });
+    let params!: Anthropic.MessageCreateParamsNonStreaming;
+    const a = createClaudeAnalyzer(loadClaudeConfig(ENV), { messages: { create: async (p) => { params = p; return msg(OK); } } });
     const r = await a.analyze({ system: "S", user: "U" });
     expect(params).toMatchObject({ model: "claude-sonnet-5-5", max_tokens: 6000, system: "S", messages: [{ role: "user", content: "U" }] });
-    expect(params.output_config.format.type).toBe("json_schema");
-    expect(params.output_config.effort).toBe("medium");
-    expect(params.temperature).toBeUndefined();
+    expect(params.output_config?.format?.type).toBe("json_schema");
+    expect(params.output_config?.effort).toBe("medium");
+    expect("temperature" in params).toBe(false);
     expect(r.usage).toEqual({ input_tokens: 100, output_tokens: 50 });
     expect(JSON.stringify(params)).not.toContain("test-key-placeholder");
   });

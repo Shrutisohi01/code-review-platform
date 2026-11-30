@@ -44,7 +44,7 @@ export function SuggestedCode({ code }: { code: string }) {
           <Copy size={12} /> Copy code
         </button>
       </div>
-      <pre className="panel overflow-auto p-2 text-xs" aria-label="Suggested code preview">
+      <pre className="panel overflow-auto p-2 text-xs">
         {code.split("\n").map((l, i) => (
           <div key={i} className="text-emerald-600 dark:text-emerald-400">{`+ ${l}`}</div>
         ))}
@@ -85,7 +85,7 @@ export function AnalysisNotice({ result }: { result: ReviewResult }) {
     ? `Code was sent to ${result.data_sent_to.map((d) => (d === "jev" ? "JEV" : "Anthropic")).join(" and ")} for processing.`
     : "No code was sent to an external provider.";
   return (
-    <div className="mt-2 space-y-1 text-xs muted" aria-label="Analysis details">
+    <div className="mt-2 space-y-1 text-xs muted">
       <p>
         Mode: <strong>{modeLabel}</strong>
         {c.status !== "not_requested" && <> · Claude: {c.status.replace(/_/g, " ")}{c.model ? ` (${c.model})` : ""}</>}

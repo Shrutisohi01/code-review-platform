@@ -20,7 +20,7 @@ const fakeDb = {
       locks.find((l) => l.userId === where.userId_hash.userId && l.hash === where.userId_hash.hash) ?? null),
     updateMany: vi.fn(async ({ where, data }: { where: { userId: string; hash: string; expiresAt?: { lte: Date } }; data: Partial<Lock> }) => {
       const hit = locks.filter((l) => l.userId === where.userId && l.hash === where.hash && (!where.expiresAt || l.expiresAt <= where.expiresAt.lte));
-      hit.forEach((l) => Object.assign(l, data));
+      for (const l of hit) Object.assign(l, data);
       return { count: hit.length };
     }),
     deleteMany: vi.fn(async ({ where }: { where: { userId: string; hash: string } }) => {

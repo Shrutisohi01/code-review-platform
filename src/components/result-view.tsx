@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import type { OnMount } from "@monaco-editor/react";
 import { useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Copy, EyeOff } from "lucide-react";
 import type { Finding, ReviewResult, Severity } from "@/lib/review/types";
@@ -40,9 +41,9 @@ export function ResultView({ result, initialStates }: { result: ReviewResult; in
       .catch(() => { setState((s) => ({ ...s, [id]: prev })); setSaveError("Could not save that change. Try again."); });
   }
   const [fileIdx, setFileIdx] = useState(0);
-  const editor = useRef<any>(null);
-  const monaco = useRef<any>(null);
-  const decos = useRef<any>(null);
+  const editor = useRef<Parameters<OnMount>[0] | null>(null);
+  const monaco = useRef<Parameters<OnMount>[1] | null>(null);
+  const decos = useRef<ReturnType<Parameters<OnMount>[0]["createDecorationsCollection"]> | null>(null);
 
   const file = result.files[fileIdx] ?? result.files[0];
   const text = useMemo(() => {
@@ -133,7 +134,7 @@ export function ResultView({ result, initialStates }: { result: ReviewResult; in
               const st = state[f.id] ?? "open";
               return (
                 <li key={f.id} className={`border-b border-[var(--line)] p-3 ${st !== "open" ? "opacity-50" : ""}`}>
-                  <button className="flex w-full items-start gap-2 text-left" aria-expanded={open === f.id} onClick={() => (open === f.id ? setOpen(null) : goTo(f))}>
+                  <button type="button" className="flex w-full items-start gap-2 text-left" aria-expanded={open === f.id} onClick={() => (open === f.id ? setOpen(null) : goTo(f))}>
                     <span className={`mt-0.5 rounded px-1.5 py-0.5 text-xs ${SEV_STYLE[f.severity]}`}>{f.severity}</span>
                     <span className="flex-1 text-sm font-medium">{f.title}<span className="block text-xs font-normal muted">{f.file_path}:{f.start_line}{f.end_line > f.start_line ? `–${f.end_line}` : ""} · {f.category} · <OriginBadge finding={f} /></span></span>
                     <ChevronDown size={16} className={open === f.id ? "rotate-180" : ""} />
@@ -142,9 +143,9 @@ export function ResultView({ result, initialStates }: { result: ReviewResult; in
                     <div className="mt-2 space-y-2 pl-1 text-sm">
                       <FindingDetails finding={f} />
                       <div className="flex gap-2 text-xs">
-                        <button className="panel inline-flex items-center gap-1 px-2 py-1" onClick={() => navigator.clipboard.writeText(`${f.title}\n${f.file_path}:${f.start_line}-${f.end_line}\n${f.description}`)}><Copy size={12} /> Copy summary</button>
-                        <button className="panel inline-flex items-center gap-1 px-2 py-1" onClick={() => setFindingState(f.id, st === "resolved" ? "open" : "resolved")}><Check size={12} /> {st === "resolved" ? "Reopen" : "Resolve"}</button>
-                        <button className="panel inline-flex items-center gap-1 px-2 py-1" onClick={() => setFindingState(f.id, st === "ignored" ? "open" : "ignored")}><EyeOff size={12} /> {st === "ignored" ? "Unignore" : "Ignore"}</button>
+                        <button type="button" className="panel inline-flex items-center gap-1 px-2 py-1" onClick={() => navigator.clipboard.writeText(`${f.title}\n${f.file_path}:${f.start_line}-${f.end_line}\n${f.description}`)}><Copy size={12} /> Copy summary</button>
+                        <button type="button" className="panel inline-flex items-center gap-1 px-2 py-1" onClick={() => setFindingState(f.id, st === "resolved" ? "open" : "resolved")}><Check size={12} /> {st === "resolved" ? "Reopen" : "Resolve"}</button>
+                        <button type="button" className="panel inline-flex items-center gap-1 px-2 py-1" onClick={() => setFindingState(f.id, st === "ignored" ? "open" : "ignored")}><EyeOff size={12} /> {st === "ignored" ? "Unignore" : "Ignore"}</button>
                       </div>
                     </div>
                   )}

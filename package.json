@@ -9,12 +9,14 @@
     "start": "next start",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "lint": "biome lint .",
     "jev:verify": "tsx --env-file-if-exists=.env.local scripts/verify-jev.ts",
     "jev:decision": "tsx --env-file-if-exists=.env.local scripts/verify-jev.ts --decision",
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
+    "check:env": "tsx --env-file-if-exists=.env.local scripts/check-env.ts",
     "check:isolation": "tsx --env-file-if-exists=.env.local scripts/check-isolation.ts",
     "eval:quality": "tsx --env-file-if-exists=.env.local eval/run.ts"
   },
@@ -33,6 +35,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@tailwindcss/postcss": "^4.3.4",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",

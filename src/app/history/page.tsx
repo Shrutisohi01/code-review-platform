@@ -21,10 +21,10 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       <p className="muted mb-4 text-sm">
         {stats.total} review{stats.total === 1 ? "" : "s"} shown · {stats.flagged} findings · {stats.incomplete} incomplete. Counts come from stored reviews only.
       </p>
-      <form className="mb-4 flex gap-2" role="search">
+      <search className="mb-4 block"><form className="flex gap-2">
         <input name="q" defaultValue={q ?? ""} placeholder="Search by file name" aria-label="Search by file name" className="panel flex-1 px-2 py-1.5 text-sm" />
         <button type="submit" className="panel px-3 py-1.5 text-sm">Search</button>
-      </form>
+      </form></search>
       {reviews.length === 0 ? (
         <p className="panel p-6 text-center text-sm muted">{q ? "No reviews match that search." : "No reviews yet."}</p>
       ) : (

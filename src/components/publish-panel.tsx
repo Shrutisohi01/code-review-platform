@@ -120,7 +120,7 @@ export function PublishPanel({ reviewId, headSha }: { reviewId: string; headSha:
                     {c.taken && <span className="muted"> (already posted or locked)</span>}
                   </span>
                 </label>
-                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded border p-2 text-xs" aria-label={`Comment text for ${c.path} line ${c.line}`}>{c.body.replace(/\n?<!--.*-->$/, "")}</pre>
+                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded border p-2 text-xs">{c.body.replace(/\n?<!--.*-->$/, "")}</pre>
                 <p className="muted mt-1 text-xs">This is exactly what will be posted. It is generated from Claude's findings and cannot be edited.</p>
               </li>
             ))}

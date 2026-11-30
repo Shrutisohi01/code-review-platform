@@ -8,7 +8,8 @@ let shared: GithubClient | null = null;
 
 /** One client per process so installation tokens are cached between requests. */
 export function githubClient(): GithubClient {
-  return (shared ??= new GithubClient(loadGithubConfig()));
+  if (!shared) shared = new GithubClient(loadGithubConfig());
+  return shared;
 }
 
 export const linkedInstallations = (userId: string) =>
