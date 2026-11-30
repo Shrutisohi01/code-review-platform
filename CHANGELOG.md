@@ -2,6 +2,10 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-30 (night): Phase 5 started, safe core only
+- Checked GitHub's review API docs (no idempotency key; line-outside-diff behaviour and App permission not documented, so to be verified on a test PR).
+- Built `src/lib/github/publish.ts` (eligibility against the diff, safe comment text, stale-SHA check, COMMENT-only payload) with 8 tests, and the `Publication` / `PublishedFinding` tables as a database duplicate guard. Nothing can post: no write permission, no route, no UI. Design in README section 22.
+
 ## 2026-11-30 (evening): quality evaluation harness
 - Built the evaluation set (35 labelled files), scorer, and cost-guarded runner (README section 21). 132 tests. Pilot of 3 requests only: each request costs 1 credit and 12 remain, so the full run (35) is parked until credits are topped up.
 - GitHub push protection blocked the first push (a deliberately fake Stripe-style key in the dataset matched its scanner). Fixed by using a non-provider-format string and squashing the two unpushed commits; the bypass link was not used.

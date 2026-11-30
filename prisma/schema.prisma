@@ -91,8 +91,9 @@ model Review {
   baseSha      String?
   createdAt    DateTime @default(now())
 
-  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  findings FindingState[]
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  findings     FindingState[]
+  publications Publication[]
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, inputHash, createdAt(sort: Desc)])
@@ -156,4 +157,39 @@ model GithubInstallation {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, installationId])
+}
+
+// Phase 5: one row per attempt to publish a review's findings as a GitHub review.
+// status: claimed (about to send) | posted | failed (GitHub refused, safe to retry) | unknown (request may have
+// reached GitHub; never retried automatically because it could create duplicates).
+model Publication {
+  id             String   @id @default(cuid())
+  reviewId       String
+  userId         String
+  headSha        String
+  status         String
+  commentCount   Int
+  githubReviewId String?
+  githubUrl      String?
+  error          String?
+  createdAt      DateTime @default(now())
+
+  review   Review             @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  findings PublishedFinding[]
+
+  @@index([reviewId])
+  @@index([userId, createdAt(sort: Desc)])
+}
+
+// The unique key (reviewId, findingId) is the duplicate guard: GitHub has no idempotency key, so a finding
+// can be claimed once per review and a second publish of the same finding fails at the database.
+model PublishedFinding {
+  reviewId      String
+  findingId     String
+  publicationId String
+  fingerprint   String
+
+  publication Publication @relation(fields: [publicationId], references: [id], onDelete: Cascade)
+
+  @@id([reviewId, findingId])
 }

@@ -24,8 +24,8 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | 2b | Claude analysis layer (JEV-only / standard / thorough), cost controls, duplicate-submission protection | Implemented and unit-tested with mocked providers. Not exercised against the live Anthropic API (no key yet). The original shared-token access control was replaced in phase 3. See section 14 |
 | 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Durable dedupe, account deletion, data export, an optional retention limit and a real-database two-user isolation check are done (sections 17 and 20). Phase 3 has no open items except a real deployment test |
 | 4 | GitHub App connection, repo and PR listing, read-only PR review | Working end to end on a real PR, checked by hand on 2026-11-30 (section 18). Not built: organisation installs, Thorough mode for PRs, full-file context. No comments are posted (that is phase 5) |
-| 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Not started |
-| 6 | Production hardening, deployment docs | Partial: 132 tests (mocked), typecheck and production build pass |
+| 5 | Publishing inline PR comments with approval, idempotency, stale revisions | In progress: safe core + design (section 22); posting disabled |
+| 6 | Production hardening, deployment docs | Partial: 140 tests (mocked), typecheck and production build pass |
 
 Not implemented anywhere yet: GitHub repository integration (phase 4 has started, section 18), webhooks, job queue, data export, automatic retention limit, a dashboard beyond the history counts, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting. Phases 1 to 3 are done and the project history is in section 19.
 
@@ -337,7 +337,7 @@ The `retryable` flag on `JevError` records which statuses the docs say may be re
 
 ## 11. Tests
 
-`npm test` runs 132 tests in 12 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
+`npm test` runs 140 tests in 13 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
 
 `tests/jev.test.ts` (12):
 - config requires the key and pins the destination (including a trailing slash)
@@ -632,3 +632,28 @@ Goal: replace "review quality is unmeasured" with numbers. Everything below exis
 - **Pilot (3 requests, 2026-11-30, `eval/results/pilot.md`):** the SQL-injection file was flagged for security (P(none) about 0.00); its fixed twin and the clean debounce file were unflagged. The buggy file was also flagged for bug and maintainability, which strict scoring counts as false positives. Three files cannot support any conclusion.
 - **Limits that stay true after a full run:** the set is synthetic and written by the people who built the tool, so it measures textbook cases and says little about real code; 35 files give wide confidence intervals; one model version was tested; Standard and Thorough (Claude) modes are not covered because there is no Anthropic key.
 - **To run it:** top up JEV credits, then `npm run eval:quality -- --yes` (35 credits), and commit the generated `eval/results/run-*.json` and `.md`. With 12 credits left a 10-file subset is possible; the intended subset is the sec-secret, bug-offbyone, perf-quadratic and maint-swallow pairs, one long file and one clean control, on top of the pilot.
+
+---
+
+## 22. Phase 5: publishing inline PR comments (in progress)
+
+**Status:** the safe core is built and tested. Nothing can post to GitHub yet: no write permission has been granted to the GitHub App, there is no publish route, and no UI button.
+
+**What GitHub's docs say (read 2026-11-30):** one call, `POST /repos/{owner}/{repo}/pulls/{n}/reviews`, takes `commit_id`, `event` and `comments[]` (`path`, `line`, `side`, `start_line`, `start_side`, `body`). `position` is being retired in favour of `line`. Omitting `event` leaves the review PENDING; a pending review can be deleted, a submitted one cannot (only dismissed), and a single comment can be edited or deleted. Content creation is limited to about 80 requests/minute and 500/hour, a 403/429 must be waited out using `retry-after`, and continuing while limited risks the integration being banned. **Not stated by the docs:** any idempotency key, what happens (status code) for a line outside the diff, and the exact App permission needed. Those must be checked against a real test PR before enabling anything.
+
+**Design rules**
+1. **Explicit approval:** posting happens only from a button the signed-in owner clicks on a preview of the exact payload. Default selection is nothing. No automatic posting, ever.
+2. **COMMENT only:** the review event is always `COMMENT`. The tool never approves or requests changes.
+3. **Eligibility (`src/lib/github/publish.ts`):** a finding becomes a comment only if its file is in the reviewed diff, its end line is a new-side line inside a hunk, it was not rejected by Claude, and its location is not "uncertain". Multi-line ranges are used only when every line is in the diff; otherwise a single-line comment on the last line. Ineligible findings are listed with the reason.
+4. **Stale revisions:** the review stores the head SHA it analysed. Before posting, the current head is fetched; if the SHA differs or the PR is not open, publishing is refused and the user must run a new review. `commit_id` is always pinned to the reviewed SHA.
+5. **Duplicate protection:** because GitHub has no idempotency key, we keep our own. `PublishedFinding` has primary key `(reviewId, findingId)`; a finding is claimed in the database before the request is sent, so a double click, retry or second tab fails at the database. A `Publication` that ends `unknown` (the request may have reached GitHub) is never retried automatically.
+6. **Safe text:** comment text escapes `<`, `>` and `@` (no mentions or HTML injected into someone's PR), is capped at 4,000 characters, states it is automated and may be wrong, and carries a hidden marker `jev-review:<review>:<finding>`. At most 20 comments per publication.
+7. **Honest content:** JEV findings carry a classification and a generic description, not an explanation (see section 21 on unmeasured quality). Comments say so; the user can see exactly what will be posted.
+8. **Rate limits:** one GitHub request per publication, an app-side per-user limit, and a hard stop on 403/429 (no automatic retry).
+9. **Feature flag:** real posting additionally requires `GITHUB_PUBLISH_ENABLED=true`.
+
+**To go live (needs the user):** widen the GitHub App to Pull requests: read and write (the installation must accept the new permission), set the flag, then post to a throwaway PR first and verify: line-outside-diff behaviour, multi-line comments, notification content, and deletion of a pending review.
+
+**Done so far:** pure core + 8 tests (eligibility, ranges, stale check, escaping, fingerprints, payload shape); `Publication` and `PublishedFinding` tables (migration `publications`; they cascade with the review, so account deletion still removes everything).
+**Still to build:** preview API and page, the publish route behind the flag (claim, send, record), the App's write call, per-user publish limit, tests with a mocked GitHub, export of publications.
+
