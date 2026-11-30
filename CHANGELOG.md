@@ -3,7 +3,7 @@
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
 ## 2026-11-30 (night): Phase 6 hardening, first pass
-- Added security headers and a nonce CSP, env check, `/api/health`, locked down `/api/jev/health`, Biome lint (ESLint blocked by TypeScript 7) with real fixes, CI workflow, Dockerfile and `DEPLOYMENT.md`. 173 tests. CI rehearsed locally from a clean checkout; the image and a real deployment are untested. Noticed `ANTHROPIC_API_KEY` is now configured here (capabilities report Claude available), which unblocks the deferred Claude and publishing tests.
+- Added security headers and a nonce CSP, env check, `/api/health`, locked down `/api/jev/health`, Biome lint (ESLint blocked by TypeScript 7) with real fixes, CI workflow, Dockerfile and `DEPLOYMENT.md`. 174 tests. CI rehearsed locally from a clean checkout; the image and a real deployment are untested. Noticed `ANTHROPIC_API_KEY` is now configured here (capabilities report Claude available), which unblocks the deferred Claude and publishing tests.
 
 ## 2026-11-30 (late night, 2): publishing limited to Claude-assessed findings
 - After trying the panel on a throwaway PR (#2, now closed), changed the design on the user's feedback: JEV-only findings are generic and human-edited comments defeat the purpose of an automated reviewer. Only findings Claude assessed (with evidence) can be posted, comments are generated from Claude's evidence/impact/fix and are not editable, and the panel is hidden for JEV-only reviews. Live posting test deferred until an Anthropic key exists. 161 tests.
