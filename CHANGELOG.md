@@ -2,6 +2,10 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-30 (late night): Phase 5 preview and publish route
+- Added the publish preview/POST routes, a write-scoped client call, the claim/finish store, and the opt-in panel on the saved-review page. Posting is gated by `GITHUB_PUBLISH_ENABLED` and the App still has read-only permission, so nothing can be posted. Failed vs uncertain GitHub outcomes are handled separately (release vs lock). 17 Phase 5 tests, 157 total.
+- Verified the preview against real GitHub on the saved review of closed PR #1 (read-only). Found and removed a dead import in `api/reviews/route.ts` that failed the typecheck.
+
 ## 2026-11-30 (night): Phase 5 started, safe core only
 - Checked GitHub's review API docs (no idempotency key; line-outside-diff behaviour and App permission not documented, so to be verified on a test PR).
 - Built `src/lib/github/publish.ts` (eligibility against the diff, safe comment text, stale-SHA check, COMMENT-only payload) with 8 tests, and the `Publication` / `PublishedFinding` tables as a database duplicate guard. Nothing can post: no write permission, no route, no UI. Design in README section 22.

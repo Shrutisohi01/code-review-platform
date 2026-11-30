@@ -48,7 +48,7 @@ const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
  * and installation tokens are requested with only pull_requests:read and metadata:read.
  */
 export class GithubClient {
-  private tokens = new Map<number, { token: string; expiresAt: number }>();
+  private tokens = new Map<string, { token: string; expiresAt: number }>();
 
   constructor(
     private readonly config: GithubConfig,
@@ -81,20 +81,39 @@ export class GithubClient {
     return createAppJwt(this.config.appId, this.config.privateKey, this.now());
   }
 
-  async installationToken(installationId: number): Promise<string> {
-    const cached = this.tokens.get(installationId);
+  /** "read" tokens carry pull_requests:read only. "write" is requested solely when publishing an approved review. */
+  async installationToken(installationId: number, scope: "read" | "write" = "read"): Promise<string> {
+    const key = `${installationId}:${scope}`;
+    const cached = this.tokens.get(key);
     if (cached && cached.expiresAt - 60_000 > this.now()) return cached.token;
     const res = await this.send(`${GITHUB_API}/app/installations/${installationId}/access_tokens`, {
       method: "POST",
       headers: { ...this.headers(this.appJwt()), "Content-Type": "application/json" },
-      body: JSON.stringify({ permissions: { pull_requests: "read", metadata: "read" } }),
+      body: JSON.stringify({ permissions: { pull_requests: scope, metadata: "read" } }),
     });
     const body = asObj(await this.json(res));
     const token = str(body.token);
     const expiresAt = Date.parse(str(body.expires_at));
     if (!token || Number.isNaN(expiresAt)) throw new GithubError("malformed_response", res.status);
-    this.tokens.set(installationId, { token, expiresAt });
+    this.tokens.set(key, { token, expiresAt });
     return token;
+  }
+
+  /**
+   * Posts one pull request review (event COMMENT). Returns the outcome so callers can tell a definite refusal
+   * (nothing was created, safe to retry) from an uncertain one (the request may have been applied).
+   */
+  async createPullReview(installationId: number, fullName: string, pullNumber: number, payload: object): Promise<{ id: string; url: string | null }> {
+    this.checkPull(fullName, pullNumber);
+    const token = await this.installationToken(installationId, "write");
+    const res = await this.send(`${GITHUB_API}/repos/${this.repoPath(fullName)}/pulls/${pullNumber}/reviews`, {
+      method: "POST",
+      headers: { ...this.headers(token), "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const b = asObj(await this.json(res));
+    if (!num(b.id)) throw new GithubError("malformed_response", res.status);
+    return { id: String(num(b.id)), url: str(b.html_url) || null };
   }
 
   async getInstallation(installationId: number): Promise<InstallationInfo> {

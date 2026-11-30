@@ -58,6 +58,22 @@ function plain(s: string): string {
     .trim();
 }
 
+/** Markers and disclosure that every posted comment carries, including user-edited ones. */
+function footer(f: Finding, reviewId: string): string[] {
+  return [
+    "",
+    `_Automated review finding${f.providers.includes("claude") ? " (JEV + Claude)" : " (JEV classification only)"}; may be wrong. Please verify before acting._`,
+    `<!-- jev-review:${reviewId}:${f.id} -->`,
+  ];
+}
+
+export const MAX_EDIT_LENGTH = 2000;
+
+/** The user's own wording replaces the generated text; the disclosure and marker are always kept. */
+export function editedBody(text: string, f: Finding, reviewId: string): string {
+  return [plain(text).slice(0, MAX_EDIT_LENGTH), ...footer(f, reviewId)].join("\n");
+}
+
 export function commentBody(f: Finding, reviewId: string): string {
   const lines = [
     `**${plain(f.title)}** (${f.severity} ${f.category})`,
@@ -65,11 +81,7 @@ export function commentBody(f: Finding, reviewId: string): string {
     plain(f.description),
   ];
   if (f.suggested_fix) lines.push("", `Suggested fix: ${plain(f.suggested_fix)}`);
-  lines.push(
-    "",
-    `_Automated review finding${f.providers.includes("claude") ? " (JEV + Claude)" : " (JEV classification only)"}; may be wrong. Please verify before acting._`,
-    `<!-- jev-review:${reviewId}:${f.id} -->`,
-  );
+  lines.push(...footer(f, reviewId));
   const body = lines.join("\n");
   return body.length > MAX_COMMENT_BODY ? `${body.slice(0, MAX_COMMENT_BODY - 20)}\n…` : body;
 }
@@ -81,7 +93,6 @@ export function buildDraft(opts: {
   reviewId: string;
   findings: Finding[];
   diff: string;
-  /** Optional user edits keyed by finding id (replace the generated text; the marker is re-added). */
 }): Draft {
   const lines = commentableLines(opts.diff);
   const comments: DraftComment[] = [];

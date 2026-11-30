@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
-import { executeReview, reviewErrorResponse, tooManyRequests } from "@/lib/reviews/run";
+import { executeReview, reviewErrorResponse } from "@/lib/reviews/run";
 import { rateLimitedDb } from "@/lib/security/usage";
 import { reviewInput } from "@/lib/validation/review-input";
 

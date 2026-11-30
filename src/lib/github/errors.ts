@@ -31,3 +31,11 @@ export function errorFromStatus(status: number, rateLimitRemaining?: string | nu
   if (status === 422 || status === 400) return new GithubError("invalid", status);
   return new GithubError(status >= 500 ? "upstream_unavailable" : "malformed_response", status);
 }
+
+/**
+ * After a failed publish request: true when GitHub definitely did not create the review (it answered with a
+ * client error), false when it may have (network failure, timeout, 5xx, unreadable answer).
+ */
+export function definitelyNotApplied(e: GithubError): boolean {
+  return e.status !== undefined && e.status >= 400 && e.status < 500;
+}

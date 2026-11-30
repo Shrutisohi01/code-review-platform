@@ -24,8 +24,8 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | 2b | Claude analysis layer (JEV-only / standard / thorough), cost controls, duplicate-submission protection | Implemented and unit-tested with mocked providers. Not exercised against the live Anthropic API (no key yet). The original shared-token access control was replaced in phase 3. See section 14 |
 | 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Durable dedupe, account deletion, data export, an optional retention limit and a real-database two-user isolation check are done (sections 17 and 20). Phase 3 has no open items except a real deployment test |
 | 4 | GitHub App connection, repo and PR listing, read-only PR review | Working end to end on a real PR, checked by hand on 2026-11-30 (section 18). Not built: organisation installs, Thorough mode for PRs, full-file context. No comments are posted (that is phase 5) |
-| 5 | Publishing inline PR comments with approval, idempotency, stale revisions | In progress: safe core + design (section 22); posting disabled |
-| 6 | Production hardening, deployment docs | Partial: 140 tests (mocked), typecheck and production build pass |
+| 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Built, posting disabled and untested against real GitHub (section 22) |
+| 6 | Production hardening, deployment docs | Partial: 157 tests (mocked), typecheck and production build pass |
 
 Not implemented anywhere yet: GitHub repository integration (phase 4 has started, section 18), webhooks, job queue, data export, automatic retention limit, a dashboard beyond the history counts, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting. Phases 1 to 3 are done and the project history is in section 19.
 
@@ -337,7 +337,7 @@ The `retryable` flag on `JevError` records which statuses the docs say may be re
 
 ## 11. Tests
 
-`npm test` runs 140 tests in 13 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
+`npm test` runs 157 tests in 14 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
 
 `tests/jev.test.ts` (12):
 - config requires the key and pins the destination (including a trailing slash)
@@ -635,9 +635,9 @@ Goal: replace "review quality is unmeasured" with numbers. Everything below exis
 
 ---
 
-## 22. Phase 5: publishing inline PR comments (in progress)
+## 22. Phase 5: publishing inline PR comments (built, posting not yet enabled)
 
-**Status:** the safe core is built and tested. Nothing can post to GitHub yet: no write permission has been granted to the GitHub App, there is no publish route, and no UI button.
+**Status:** built and tested with a mocked GitHub. Real posting is untested and disabled: the GitHub App has no write permission and `GITHUB_PUBLISH_ENABLED` is unset.
 
 **What GitHub's docs say (read 2026-11-30):** one call, `POST /repos/{owner}/{repo}/pulls/{n}/reviews`, takes `commit_id`, `event` and `comments[]` (`path`, `line`, `side`, `start_line`, `start_side`, `body`). `position` is being retired in favour of `line`. Omitting `event` leaves the review PENDING; a pending review can be deleted, a submitted one cannot (only dismissed), and a single comment can be edited or deleted. Content creation is limited to about 80 requests/minute and 500/hour, a 403/429 must be waited out using `retry-after`, and continuing while limited risks the integration being banned. **Not stated by the docs:** any idempotency key, what happens (status code) for a line outside the diff, and the exact App permission needed. Those must be checked against a real test PR before enabling anything.
 
@@ -654,6 +654,16 @@ Goal: replace "review quality is unmeasured" with numbers. Everything below exis
 
 **To go live (needs the user):** widen the GitHub App to Pull requests: read and write (the installation must accept the new permission), set the flag, then post to a throwaway PR first and verify: line-outside-diff behaviour, multi-line comments, notification content, and deletion of a pending review.
 
-**Done so far:** pure core + 8 tests (eligibility, ranges, stale check, escaping, fingerprints, payload shape); `Publication` and `PublishedFinding` tables (migration `publications`; they cascade with the review, so account deletion still removes everything).
-**Still to build:** preview API and page, the publish route behind the flag (claim, send, record), the App's write call, per-user publish limit, tests with a mocked GitHub, export of publications.
+**Built (posting still off):**
+- `src/lib/github/publish.ts`: pure core (eligibility, ranges, escaping, stale check, COMMENT-only payload, user edits that keep the disclosure and marker).
+- `GithubClient.createPullReview`: the only write call. It requests a separate `pull_requests: write` installation token at the moment of posting; every read still uses a read-only token.
+- `src/lib/reviews/publish-store.ts`: `claimPublication` (transaction, primary key = duplicate guard), `finishPublication`, `listPublications`.
+- `GET /api/reviews/{id}/publish` (preview, changes nothing) and `POST` (post). The installation is found from the user's own linked installations, never from the request. POST re-runs every check: signed in, flag exactly `true`, explicit `approved: true`, 1 to 20 selected findings, the PR head must equal both what the user previewed and what was reviewed, the PR must be open, every selected finding must still be eligible, 5 publishes per hour, then claim, then send.
+- Outcome handling: a 4xx from GitHub means nothing was created, so the claims are released and the user may retry. A timeout, network error, 5xx or unreadable answer is recorded `unknown`: the findings stay locked and the user is told to check the PR, because a retry could duplicate comments.
+- UI (`PublishPanel` on the saved-review page): opt-in panel, no finding pre-selected, exact text shown and editable, notice that the disclosure and marker are always appended, a separate approval checkbox that resets on any change, list of findings that cannot be posted with reasons, publish history.
+- Tests: 17 for Phase 5 (core 8, routes and client 9 with a mocked GitHub). 157 total.
+- Verified in the running app (read-only, flag off) on the saved review of closed PR #1: panel loads, shows "the pull request is closed" and "posting is turned off", checkboxes disabled. **No comment has ever been posted to GitHub.**
 
+**Observed weakness:** on that review JEV produced three findings (bug, security, maintainability) on the identical region (lines 1 to 8), all critical, each with the same generic text. Posting all three would be noise. The panel leaves them for the user to choose; merging findings that share a region is a possible follow-up.
+
+**Still to do before real use:** widen the App to Pull requests: read and write (the installation must accept it), set `GITHUB_PUBLISH_ENABLED=true`, open a throwaway PR, review it, and post to it to verify what the docs do not state (the status for a line outside the diff, multi-line comments, the exact permission needed). Not yet built: publications in the account export, rate-limit header handling beyond stopping on 403/429.
