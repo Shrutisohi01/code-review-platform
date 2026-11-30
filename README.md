@@ -25,7 +25,7 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Durable dedupe, account deletion, data export, an optional retention limit and a real-database two-user isolation check are done (sections 17 and 20). Phase 3 has no open items except a real deployment test |
 | 4 | GitHub App connection, repo and PR listing, read-only PR review | Working end to end on a real PR, checked by hand on 2026-11-30 (section 18). Not built: organisation installs, Thorough mode for PRs, full-file context. No comments are posted (that is phase 5) |
 | 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Built, posting disabled and untested against real GitHub (section 22) |
-| 6 | Production hardening, deployment docs | In progress: headers, config check, health, lint, CI, Dockerfile written (section 23); no real deployment yet. 174 tests (mocked) |
+| 6 | Production hardening, deployment docs | In progress: headers, config check, health, lint, CI, Dockerfile written (section 23); no real deployment yet. 182 tests (mocked) |
 
 Not implemented anywhere yet: GitHub repository integration (phase 4 has started, section 18), webhooks, job queue, data export, automatic retention limit, a dashboard beyond the history counts, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting. Phases 1 to 3 are done and the project history is in section 19.
 
@@ -339,7 +339,7 @@ The `retryable` flag on `JevError` records which statuses the docs say may be re
 
 ## 11. Tests
 
-`npm test` runs 174 tests in 16 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
+`npm test` runs 182 tests in 17 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
 
 `tests/jev.test.ts` (12):
 - config requires the key and pins the destination (including a trailing slash)
@@ -684,4 +684,22 @@ Done and verified locally:
 - **Container and docs:** `Dockerfile` (standalone output, non-root, health check), `.dockerignore`, and `DEPLOYMENT.md` (steps, Kubernetes notes, post-deploy checklist, known gaps). **The image has not been built** because Docker is not installed on this machine.
 
 Not done: a real deployment, structured logging/metrics, backup/restore test, self-hosting Monaco, organisation installs, a second signed-in user test.
+
+---
+
+## 24. Claude prompt upgrade (adapted from Ponytail)
+
+The repository [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) (MIT license) is a prompt/skill pack for AI coding agents. It is not a dependency and nothing from it is installed or run here (it also ships agent hooks, which we did not take). Its `ponytail-review` skill contains a review method that is stricter than our first prompt, so the method was adapted, in our own words, into `SYSTEM_PROMPT` (`src/lib/claude/prompt.ts`, credited in a source comment). Their benchmark numbers are the authors' own claims and were not checked or relied on.
+
+What changed in what Claude is told (prompt only: no schema, UI or API change):
+- **Concrete case or no finding:** a valid issue must name the input or situation that triggers it and the wrong result. Without one, a candidate is marked not valid and Claude must not report its own finding.
+- **Check before reporting:** re-read the lines; a guard elsewhere in the shown code means it is not an issue.
+- **Priority order:** wrong results and crashes, then security and data loss, then problems at scale, then risky untested logic, then big slowdowns.
+- **No taste:** no style opinions or vague worries; a documented shortcut that names its limit is a decision, not a finding.
+- **No unprovable test claims:** a missing test is reported only when a test file is shown.
+- **Plain English with defined meanings for the existing fields:** `description` says what the code does and what goes wrong, `evidence` the exact lines, `impact` what happens if it is left unfixed, `suggested_fix` the smallest change (preferably one that removes code). These are the fields that become the text of a published PR comment (section 22), so this is aimed at making those comments useful.
+
+Cost: the system prompt grew from about 1.9 KB to about 5.0 KB (roughly 800 more tokens per Claude request); the per-review budget guards already count it.
+
+**Not done, and why:** a per-review "what this change does" paragraph and ship/fix-first verdict (needs a schema, aggregation across batched requests, and UI), a "lean code" finding category, and a whole-repo audit (needs Contents read permission and much more Claude cost). **Not measured:** whether the new prompt actually produces better findings. That needs real Claude runs compared against the old prompt; until then this is an untested improvement by design, covered only by 7 tests that check the prompt text and that injection protection is intact.
 

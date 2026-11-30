@@ -2,6 +2,9 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-30 (evening 2): Claude prompt upgrade from Ponytail's review method
+- Looked at github.com/DietrichGebert/ponytail (MIT). Adapted its review rules (concrete case or no finding, re-check, priority order, no style taste, plain-English fields) into our Claude system prompt; nothing installed. Prompt-only, 182 tests (7 new). Quality effect not measured; no Claude or JEV call was made. README section 24.
+
 ## 2026-11-30 (night): Phase 6 hardening, first pass
 - Added security headers and a nonce CSP, env check, `/api/health`, locked down `/api/jev/health`, Biome lint (ESLint blocked by TypeScript 7) with real fixes, CI workflow, Dockerfile and `DEPLOYMENT.md`. 174 tests. CI rehearsed locally from a clean checkout; the image and a real deployment are untested. Noticed `ANTHROPIC_API_KEY` is now configured here (capabilities report Claude available), which unblocks the deferred Claude and publishing tests.
 
