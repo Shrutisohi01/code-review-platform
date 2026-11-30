@@ -25,7 +25,7 @@ Nothing in this project claims anything about JEV's accuracy, architecture, or s
 | 3 | Authentication (per-user), database, persistent review history, saved resolve/ignore | Working on a Neon dev database with GitHub sign-in, checked manually on 2026-11-29 (section 15). Per-user quotas and shared database-backed rate limits are done (section 16). Durable dedupe, account deletion, data export, an optional retention limit and a real-database two-user isolation check are done (sections 17 and 20). Phase 3 has no open items except a real deployment test |
 | 4 | GitHub App connection, repo and PR listing, read-only PR review | Working end to end on a real PR, checked by hand on 2026-11-30 (section 18). Not built: organisation installs, Thorough mode for PRs, full-file context. No comments are posted (that is phase 5) |
 | 5 | Publishing inline PR comments with approval, idempotency, stale revisions | Not started |
-| 6 | Production hardening, deployment docs | Partial: 116 tests (mocked), typecheck and production build pass |
+| 6 | Production hardening, deployment docs | Partial: 132 tests (mocked), typecheck and production build pass |
 
 Not implemented anywhere yet: GitHub repository integration (phase 4 has started, section 18), webhooks, job queue, data export, automatic retention limit, a dashboard beyond the history counts, theme toggle (the UI follows the OS light/dark setting), shadcn/ui, accessibility audit, linting. Phases 1 to 3 are done and the project history is in section 19.
 
@@ -55,6 +55,7 @@ Without `JEV_AI_API_KEY` the app still runs, using a mock provider (see section 
 | `npm test` | Vitest, no network, no API key needed |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run check:isolation` | Creates two throwaway users in the database from `DATABASE_URL`, checks that one cannot read, change, delete, replay or export the other's data, and always deletes them. Calls no provider (section 20) |
+| `npm run eval:quality` | Quality evaluation runner. `-- --dry-run` plans for free; billable runs need `--yes` (section 21) |
 | `npm run jev:verify` | Checks the pinned destination, then calls `GET /v1/models`. Reports whether `jev-latest` is listed. Never runs inference |
 | `npm run jev:decision` | Does the model check, then makes exactly ONE small billable decision call. Writes `.jev-decision-check.json` first and refuses to run again unless `--force` is passed |
 
@@ -336,7 +337,7 @@ The `retryable` flag on `JevError` records which statuses the docs say may be re
 
 ## 11. Tests
 
-`npm test` runs 116 tests in 11 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, and the shared review pipeline. No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
+`npm test` runs 132 tests in 12 files with mocked providers, a mocked database and a mocked GitHub. They cover the JEV client and review engine, the Claude layer and hybrid flow, owner-scoped storage, export, purge and account deletion, rate limits and quotas, durable dedupe, the GitHub client and diff trimming, the PR review route, the shared review pipeline, and the evaluation scorer (section 21). No API key, database or network is needed and no balance is used. A separate integration check, `npm run check:isolation` (section 20), runs against the real database.
 
 `tests/jev.test.ts` (12):
 - config requires the key and pins the destination (including a trailing slash)
@@ -617,3 +618,17 @@ Done 2026-11-30.
 - **Retention limit:** `REVIEW_RETENTION_DAYS` (default `0`, keep until the user deletes). When set, reviews older than that many days are deleted for all users. There is no scheduler in this project, so the purge runs opportunistically after roughly 1 in 20 saved reviews: it is best effort, not a guarantee that data disappears on the day. A scheduled job (cron, or a Neon-compatible equivalent) is the proper fix before relying on it for compliance. A failed purge never fails the review that triggered it. Covered by mocked tests only; no real data has been purged.
 - **Two-user isolation check:** `npm run check:isolation` creates two throwaway users in the database from `DATABASE_URL`, gives one a review, a resolved finding and a GitHub installation, and checks 12 things as the other user: cannot read, list, change, or delete the review, does not own the installation, export contains none of it, an identical submission is not replayed from the other user's stored review, and the owner can still read and export their own data. It then deletes both users and checks they are gone. All 12 passed on 2026-11-30 against the Neon dev database. It calls no provider. It runs against whatever `DATABASE_URL` points to, so do not point it at production data you care about (it only touches rows it creates, but treat it as a dev tool).
 - **Not done:** ESLint, self-hosting Monaco, the `npm audit` findings in the Prisma CLI chain, a real deployment test, and the quality evaluation of the review itself.
+
+---
+
+## 21. Quality evaluation (harness built, full run pending)
+
+Goal: replace "review quality is unmeasured" with numbers. Everything below exists except the full run, which is waiting on JEV credits.
+
+- **Dataset (`eval/dataset.ts`):** 35 hand-written files: 13 matched pairs (a buggy file and the same code fixed) across security, bug, performance and maintainability in TypeScript, JavaScript, Python and Go; 6 clean controls; 3 longer files (49 to 58 lines, 3 regions each) with one defect each to test whether findings land in the right region. Defects are marked in the source with `§§<category>`, which the loader strips before anything is sent, so line numbers are exact. Labels were written before any result was seen and are not being adjusted afterwards.
+- **Scorer (`eval/score.ts`, pure, 16 tests):** works on every question the app asks (file x 20-line region x category). A question is a true positive when its region overlaps a labelled defect of that category. Reported with 95% Wilson confidence intervals: precision, recall, false positive rate, per category; region-level detection regardless of category (the lenient view, since a SQL injection is arguably also a bug); files flagged by role; matched-pair discrimination (defect caught in its category and the fixed twin completely unflagged); the AUC of the score `1 - P(none)`; a threshold sweep from 0.1 to 0.9 (to test whether the app's 0.5 rule is a good cut-off); severity of flagged questions; and lists of false positives and misses.
+- **Runner (`eval/run.ts`):** runs the app's real `runReview` pipeline with a wrapper that records JEV's raw probabilities and billing headers, and checks that its own flagged count equals the pipeline's. `--dry-run` plans for free (35 requests, 172 questions). Billable runs require `--yes`, stop at `--max-calls` (default 40) or `--max-credits`, save after every case, can `--resume`, and stop on balance, auth or uncertain-outcome errors. `--rescore file.json` recomputes every number from saved answers with no network and no cost, and refuses if a case's code changed since it was run.
+- **Cost:** one request per file, 1 credit each in the pilot (about 1,250 input tokens). A full run is 35 credits.
+- **Pilot (3 requests, 2026-11-30, `eval/results/pilot.md`):** the SQL-injection file was flagged for security (P(none) about 0.00); its fixed twin and the clean debounce file were unflagged. The buggy file was also flagged for bug and maintainability, which strict scoring counts as false positives. Three files cannot support any conclusion.
+- **Limits that stay true after a full run:** the set is synthetic and written by the people who built the tool, so it measures textbook cases and says little about real code; 35 files give wide confidence intervals; one model version was tested; Standard and Thorough (Claude) modes are not covered because there is no Anthropic key.
+- **To run it:** top up JEV credits, then `npm run eval:quality -- --yes` (35 credits), and commit the generated `eval/results/run-*.json` and `.md`. With 12 credits left a 10-file subset is possible; the intended subset is the sec-secret, bug-offbyone, perf-quadratic and maint-swallow pairs, one long file and one clean control, on top of the pilot.

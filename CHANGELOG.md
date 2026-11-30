@@ -2,6 +2,10 @@
 
 One entry per working day, newest first. Each entry maps to that day's commit(s).
 
+## 2026-11-30 (evening): quality evaluation harness
+- Built the evaluation set (35 labelled files), scorer, and cost-guarded runner (README section 21). 132 tests. Pilot of 3 requests only: each request costs 1 credit and 12 remain, so the full run (35) is parked until credits are topped up.
+- GitHub push protection blocked the first push (a deliberately fake Stripe-style key in the dataset matched its scanner). Fixed by using a non-provider-format string and squashing the two unpushed commits; the bypass link was not used.
+
 ## 2026-11-30: cleanup of phase 3/4 leftovers
 - Deleted the unused phase 2b modules (shared access token, in-memory limiter and dedupe) and their tests; `performReview` now takes the quota from the caller.
 - Data export (`/api/account/export`, button on `/account`), optional retention purge (`REVIEW_RETENTION_DAYS`, off by default, opportunistic), `npm run check:isolation` (12 checks against the real database with two throwaway users, all passed).
